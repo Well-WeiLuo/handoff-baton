@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 · 2026-11-29
+
+文档与元数据修正。
+
+- README 的中英文互链改为 GitHub 绝对地址，npm 页面不再跳到 404
+- `package.json` 补 `homepage` / `bugs`，`repository` 指向 WeiLuo114514/handoff-baton
+
 ## 0.3.0 · 2026-11-29
 
 补完整性：先看后写、可续写、可对账、并发安全。

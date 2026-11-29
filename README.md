@@ -1,10 +1,10 @@
 # Task Handoff Baton · dsh-handoff-baton
 
+English | [简体中文](https://github.com/WeiLuo114514/handoff-baton/blob/main/README.zh-CN.md)
+
 Turn "one conversation that keeps growing" into "one document plus one marker".
 
 A DeepSeek Harness plugin, a model-agnostic skill, and a zero-dependency CLI. When the context is about to run out, it turns the current work into a seven-section handoff document, files it in an index, and emits a continuation phrase a new session can act on directly.
-
-[中文文档](README.zh-CN.md)
 
 ## Why a handoff at all
 

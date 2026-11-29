@@ -1,10 +1,10 @@
 # 任务交接棒 · dsh-handoff-baton
 
+[English](https://github.com/WeiLuo114514/handoff-baton/blob/main/README.md) | 简体中文
+
 把「一条会话聊到爆」变成「一份文档 + 一个标记」。
 
 DeepSeek Harness 插件 + 跨模型通用技能 + 零依赖 CLI。上下文即将耗尽时，将当前工作整理为七节交接文档、归档至索引，并生成新会话可直接使用的接棒口令。
-
-[English](README.md)
 
 ## 为什么需要交接
 
