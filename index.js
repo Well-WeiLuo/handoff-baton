@@ -238,6 +238,16 @@ async function installCommands(ctx, config) {
     })
   }
 
+  const driftHint = (entries, path) => {
+    const entry = entries.find((item) => item.path === path)
+    const stamp = Date.parse(String(entry?.updated ?? ''))
+    if (!Number.isFinite(stamp)) return ''
+    const hours = (Date.now() - stamp) / 3600000
+    if (hours < 12) return ''
+    const age = hours >= 48 ? `${Math.round(hours / 24)} 天` : `${Math.round(hours)} 小时`
+    return `\n- 这份交接写于 ${age}前，接手前先做一次漂移检查：核对「关键文件」是否还在、文档写完后有没有被改动`
+  }
+
   const handler = async (invocation) => {
     try {
       const parsed = parseBatonCommand(invocation?.rawInput)
@@ -287,7 +297,7 @@ async function installCommands(ctx, config) {
           if (!existsSync(join(dir, basename(parsed.path)))) {
             return { kind: 'error', text: `未找到 ${parsed.path}。已有交接：\n${listText(listDocs(invocation?.agent))}` }
           }
-          const text = pickPrompt(parsed.path, ENTRY_MARKER)
+          const text = pickPrompt(parsed.path, ENTRY_MARKER) + driftHint(entries, basename(parsed.path))
           if (!enqueue(invocation?.agent, text)) {
             return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
           }
@@ -296,7 +306,7 @@ async function installCommands(ctx, config) {
         const resolved = resolveIndex(entries)
         if (resolved.kind === 'unique') {
           const { target } = resolved
-          const text = pickPrompt(target.path, ENTRY_MARKER)
+          const text = pickPrompt(target.path, ENTRY_MARKER) + driftHint(entries, target.path)
           if (!enqueue(invocation?.agent, text)) {
             return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
           }

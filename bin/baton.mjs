@@ -12,9 +12,9 @@
  *   baton archive <file> [--dir handoff]
  *   baton list [--dir handoff]
  */
-import { readFileSync, existsSync, readdirSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { resolve, join, basename } from 'node:path'
+import { dirname, resolve, join, basename } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 import {
@@ -42,6 +42,7 @@ import {
   writeHandoff,
 } from '../lib/protocol.js'
 import { inspectIndex } from '../lib/maintenance.js'
+import { DEFAULT_STALE_HOURS, ageHours, parseKeyFiles, summarizeDrift } from '../lib/drift.js'
 
 /** --json 时失败也吐结构化结果，方便脚本消费。 */
 let jsonMode = false
@@ -326,6 +327,62 @@ async function cmdArchive(args) {
   process.stdout.write(`已写入索引：${indexPath}\n`)
 }
 
+async function cmdDrift(args) {
+  const file = args._[0]
+  if (!file) fail('drift 需要文件路径')
+  const target = resolve(file)
+  if (!existsSync(target)) fail(`未找到文件：${target}`, 1)
+  const text = readFileSync(target, 'utf8').replace(/^\uFEFF/u, '')
+  const header = parseHeader(text) ?? {}
+  const workspace = resolve(dirname(target), '..')
+  const staleHours = Number(args['stale-hours']) > 0 ? Number(args['stale-hours']) : DEFAULT_STALE_HOURS
+  const age = ageHours(header.created)
+  const created = Date.parse(String(header.created ?? ''))
+
+  const files = parseKeyFiles(text).map((relPath) => {
+    const abs = resolve(workspace, relPath)
+    if (!existsSync(abs)) return { path: relPath, exists: false, changed: false }
+    const mtime = statSync(abs).mtimeMs
+    const changed = Number.isFinite(created) ? mtime > created + 1000 : false
+    return { path: relPath, exists: true, changed }
+  })
+
+  let git = null
+  const head = gitHead(workspace)
+  if (head !== 'none' && typeof header.git === 'string' && header.git !== '' && header.git !== 'none') {
+    try {
+      const ahead = Number(execFileSync('git', ['rev-list', '--count', `${header.git}..HEAD`], {
+        cwd: workspace,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 4000,
+      }).trim())
+      if (Number.isFinite(ahead)) git = { from: header.git, to: head, ahead }
+    } catch {
+      git = null
+    }
+  }
+
+  const report = summarizeDrift({
+    doc: basename(target),
+    ageHours: age,
+    files,
+    git,
+    staleHours,
+    force: args.force === true,
+  })
+
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({ file: target, ...report }, null, 2)}\n`)
+  } else {
+    process.stdout.write(`检查：${basename(target)}\n`)
+    process.stdout.write(`${report.summary}\n`)
+    for (const detail of report.details) process.stdout.write(`· ${detail}\n`)
+    if (report.advice !== '') process.stdout.write(`建议：${report.advice}\n`)
+  }
+  process.exitCode = report.level === 'drift' ? 2 : 0
+}
+
 async function cmdStatus(args) {
   const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
   const indexPath = join(dir, 'INDEX.md')
@@ -452,6 +509,7 @@ const commands = {
   archive: cmdArchive,
   list: cmdList,
   status: cmdStatus,
+  drift: cmdDrift,
   resolve: cmdResolve,
   touch: cmdTouch,
   sync: cmdSync,
@@ -475,6 +533,7 @@ function main() {
         '  baton archive <file> [--dir handoff]\n' +
         '  baton list [--open] [--dir handoff]\n' +
         '  baton status [--stale-days 7] [--closed-days 30] [--max-closed 20] [--json]\n' +
+        '  baton drift <file> [--stale-hours 12] [--force] [--json]   接手前核对地面有没有动过\n' +
         '  baton resolve [--dir handoff] [--json]    裸标记该接哪份（唯一 / 有歧义 / 没有）\n' +
         '  baton touch <file> [--status 进行中|已接手|已关闭] [--dir handoff]\n' +
         '  baton sync [--fix] [--dir handoff]             目录与索引对账\n' +

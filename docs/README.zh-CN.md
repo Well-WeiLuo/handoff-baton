@@ -82,6 +82,12 @@ dsh plugin --profile desktop add "file:/绝对路径/dsh-handoff-baton"
 - `baton sync [--fix]` 对账目录与索引：未登记文件、指向已删除文件的条目、标题不一致。
 - `baton status` 报告滞留条目（超过 7 天未更新）与值得归档的已关闭条目。`baton prune` 将其移入 `handoff/archive/`，默认只报告，不删除。
 
+## 漂移检查
+
+接手一份旧交接之前，`baton drift` 用一趟文件系统与 git 核对三件事：文档列出的关键文件是否还在、写完后是否被改动、仓库又走了多少个提交。默认只在文档写于 12 小时以前时才检查，当天的交接零开销；`--force` 可强制，`--stale-hours` 可调门槛。
+
+它不调用模型、不改文档，也不下结论，只给证据加一句建议：先复核点名的文件，再决定文档里的结论还算不算数。
+
 ## CLI
 
 ```sh
@@ -94,6 +100,7 @@ node bin/baton.mjs entry "⟦baton⟧ handoff/x.md"
 node bin/baton.mjs archive handoff/x.md
 node bin/baton.mjs list [--open]
 node bin/baton.mjs status [--stale-days 7] [--closed-days 30] [--max-closed 20]
+node bin/baton.mjs drift handoff/2026-11-29-0045-x.md [--force]
 node bin/baton.mjs resolve [--json]
 node bin/baton.mjs touch handoff/x.md [--status 进行中|已接手|已关闭]
 node bin/baton.mjs sync [--fix]

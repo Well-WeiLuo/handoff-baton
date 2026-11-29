@@ -76,6 +76,14 @@ Each line in `handoff/INDEX.md` is one handoff: `- [Title](path) — 进行中 �
 
 The health check is pure data work: the script computes the result, and no model call is involved.
 
+## Drift check
+
+The project may keep moving after a handoff is written. `baton drift <file>` checks three facts in one filesystem-and-git pass: the listed key files still exist, whether they changed after the document was written, and how many commits the repository moved.
+
+- Read-only, tens of milliseconds, no model call; exit code 2 when something moved
+- Skipped automatically when the document is younger than 12 hours, so same-day handoffs cost nothing (`--force` overrides, `--stale-hours` tunes)
+- Evidence and advice only: it never rewrites the document, changes a state, or declares the document obsolete
+
 ## Reminders
 
 With the plugin installed, the host nudges once each at 60%, at 80%, and after a compaction (once per session per tier, about 25 tokens). Detection runs inside the plugin process and uses none of the conversation budget. A nudge is advice only; whether to hand off is the user's decision.

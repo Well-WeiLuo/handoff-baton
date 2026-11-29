@@ -82,6 +82,12 @@ For another model, or a host without the skill installed, use the long form:
 - `baton sync [--fix]` reconciles the directory with the index: unregistered files, entries pointing at deleted files, mismatched titles.
 - `baton status` reports stuck entries (not updated for 7 days) and closed entries worth archiving. `baton prune` moves them to `handoff/archive/`; it reports by default and never deletes.
 
+## Drift check
+
+Before continuing from an older handoff, `baton drift` verifies three facts in one pass: the key files it lists still exist, whether they changed after the document was written, and how many commits the repository moved since. It runs only when the document is older than 12 hours, so a same-day handoff pays nothing; `--force` overrides, `--stale-hours` tunes the gate.
+
+The check is filesystem and git only — no model call, no rewriting, no verdict. Its output is evidence plus one line of advice: re-read the files it names before trusting the document.
+
 ## CLI
 
 ```sh
@@ -94,6 +100,7 @@ node bin/baton.mjs entry "⟦baton⟧ handoff/x.md"
 node bin/baton.mjs archive handoff/x.md
 node bin/baton.mjs list [--open]
 node bin/baton.mjs status [--stale-days 7] [--closed-days 30] [--max-closed 20]
+node bin/baton.mjs drift handoff/2026-11-29-0045-x.md [--force]
 node bin/baton.mjs resolve [--json]
 node bin/baton.mjs touch handoff/x.md [--status 进行中|已接手|已关闭]
 node bin/baton.mjs sync [--fix]
