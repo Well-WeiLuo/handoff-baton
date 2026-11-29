@@ -49,6 +49,13 @@ description: 交接棒——上下文快到上限、要换会话或要换模型�
 
 索引和目录对不上时（手工放进来的文档、删掉的文件还挂着索引行）用 `baton sync`：只报告，`--fix` 才补登记/删行/改标题。接手后继续推进同一件事，用 `baton update <文件> --json payload.json` 就地改写七节，保留 id 与创建时间，只在头里加 `updated`。
 
+索引也能被操作，指一条交接用同一套选择器：完整路径、精确名称、id 前缀（文件名去掉 `.md`，如 `1454`）、标题或路径里的词，从精确到模糊依次尝试；命中多条一律列候选，不猜。
+
+- `baton find [术语] --status 进行中 --since 7d` 筛；`baton show <术语>` 看路径、id、接棒码与七节摘要
+- 改名/改标题用 `baton set <术语> --name X --title Y`：文档头、H1 与索引行一起改，文件名不动（id 才是身份）
+- 删索引用 `baton rm <术语>`，默认只摘索引行、不动文件；归档加 `--doc archive`，删文件加 `--doc delete --yes`；还在用（进行中/已接手）的条目要 `--force`
+- 改状态用 `baton close` / `baton reopen`；破坏性操作先跟用户确认再执行，`/baton` 里也只给用法
+
 发送侧不限制：用户说「交接」就能触发写文档的流程（写之前本来就要问一句）。DSH 里装了插件还可以直接打 `/baton`（写交接）、`/baton pick`（接手）、`/baton scan`（找没登记的交接）、`/baton doctor`（体检）、`/baton status`（看占比）、`/baton list`（列已有交接）、`/baton snippet`（打印 AGENTS.md 规则块）。
 
 ## 决策流程（必须按顺序）

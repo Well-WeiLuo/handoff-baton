@@ -20,15 +20,18 @@ import {
   ENTRY_MARKER,
   HANDOFF_RATIO,
   WARN_RATIO,
+  entryId,
+  entryLabel,
+  makeCodes,
   parseIndex,
   renderDocument,
   resolveIndex,
-  entryLabel,
   verifyDocument,
   writeHandoff,
 } from './lib/protocol.js'
 import { normalizeKey, resolveRowPath, samePath } from './lib/paths.js'
-import { formatEntryList } from './lib/format.js'
+import { formatEntryList, sectionDigest } from './lib/format.js'
+import { selectEntries } from './lib/select.js'
 import {
   agentsSnippet,
   bootstrapDir,
@@ -250,6 +253,9 @@ async function installCommands(ctx, config) {
             '- pick [路径或名称]：接手；未给时先查询索引，多份将列出候选',
             '- 名称：/baton 钩锁 给交接起个短名（≤ 24 字），列表里排第一',
             '- scan [目录]：扫描未登记的交接文档（默认扫当前目录与已登记文档所在目录）',
+            '- find [术语]：按名称/标题/id/路径筛选',
+            '- show <术语>：看一条的详情与七节摘要',
+            '- 改名/删索引：baton set / baton rm（CLI，会先校验；或直接跟我说，我确认后做）',
             '- doctor：体检目录、索引、路由与 AGENTS.md 规则块',
             '- snippet：打印要贴进 AGENTS.md 的规则块',
             '- status：查看上下文用量与索引概况',
@@ -307,6 +313,54 @@ async function installCommands(ctx, config) {
         const report = diagnoseCatalog(info, { staleDays: config.staleDays })
         const lines = report.checks.map((check) => `${check.level === 'ok' ? '✓' : check.level === 'warn' ? '!' : '✗'} ${check.message}`)
         return { kind: report.ok ? 'success' : 'error', text: lines.join('\n') }
+      }
+      if (parsed.action === 'find' || parsed.action === 'show') {
+        const info = catalogOf(invocation?.agent)
+        if (!info.initialized) {
+          return { kind: 'error', text: `还没有交接目录（找不到 ${join(bootstrapDir(), 'INDEX.md')}）。先运行 baton init 选择位置。` }
+        }
+        const term = String(parsed.term ?? '').trim()
+        const selected = selectEntries(entriesOf(invocation?.agent), info.root, { term })
+        if (selected.matches.length === 0) {
+          return { kind: 'error', text: `没有匹配的交接：${term || '（无术语）'}` }
+        }
+        if (parsed.action === 'find') {
+          return { kind: 'success', text: formatEntryList(selected.matches.map((item) => item.entry), { root: info.root }) }
+        }
+        if (selected.matches.length > 1) {
+          const lines = selected.matches.map((item, index) => `  ${index + 1}. ${entryLabel(item.entry)} — ${item.entry.status} · ${item.entry.updated} — ${item.resolvedPath ?? item.entry.path}`)
+          return { kind: 'error', text: `命中 ${selected.matches.length} 条，用更精确的术语（支持 id 前缀）：\n${lines.join('\n')}` }
+        }
+        const match = selected.matches[0]
+        const abs = match.resolvedPath ?? match.entry.path
+        if (abs === null || !existsSync(abs)) return { kind: 'error', text: `文件缺失：${abs}` }
+        const lines = []
+        if (match.entry.name !== '') lines.push(`名称：${match.entry.name}`)
+        lines.push(`标题：${match.entry.title}`)
+        lines.push(`状态：${match.entry.status} · ${match.entry.updated}`)
+        if (match.entry.workspace !== '') lines.push(`工作区：${match.entry.workspace}`)
+        lines.push(`id：${entryId(match.entry)}`)
+        lines.push(`文件：${abs}`)
+        lines.push(`接棒码：${makeCodes(abs).short}`)
+        try {
+          lines.push(`七节：${sectionDigest(readFileSync(abs, 'utf8'))}`)
+        } catch {
+          // 读不动就只报文件
+        }
+        return { kind: 'success', text: lines.join('\n') }
+      }
+      if (parsed.action === 'destructive') {
+        return {
+          kind: 'error',
+          text: [
+            `「${parsed.verb}」会改索引或文件，斜杠指令里我不直接执行，免得一句话删错东西。`,
+            '你可以用 CLI（会先校验再动手）：',
+            '- 删索引：baton rm <术语>；归档：baton rm <术语> --doc archive；删文件：baton rm <术语> --doc delete --yes',
+            '- 改名改标题：baton set <术语> --name 新名字 --title 新标题',
+            '- 改状态：baton close <术语> / baton reopen <术语>',
+            '或者直接跟我说「把 xxx 删掉」，我确认后再做。',
+          ].join('\n'),
+        }
       }
       if (parsed.action === 'scan') {
         const info = catalogOf(invocation?.agent)

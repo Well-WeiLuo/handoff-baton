@@ -28,12 +28,17 @@ import { execFileSync } from 'node:child_process'
 import {
   DEFAULT_WINDOW,
   HANDOFF_RATIO,
+  SECTIONS,
   STATUS_CLOSED,
   STATUS_OPEN,
   STATUS_PICKED,
   STATUSES,
   WARN_RATIO,
   appendIndex,
+  applyMetadata,
+  archiveDocument,
+  deleteDocument,
+  entryId,
   entryLabel,
   localIso,
   makeCodes,
@@ -42,6 +47,7 @@ import {
   parseHeader,
   parseIndex,
   pruneIndex,
+  removeIndexRows,
   renderDocument,
   resolveIndex,
   syncIndex,
@@ -52,7 +58,8 @@ import {
 import { inspectIndex } from '../lib/maintenance.js'
 import { DEFAULT_STALE_HOURS, ageHours, parseKeyFiles, summarizeDrift } from '../lib/drift.js'
 import { resolveRowPath, toIndexPath } from '../lib/paths.js'
-import { formatEntryList } from '../lib/format.js'
+import { formatEntryList, sectionDigest } from '../lib/format.js'
+import { selectEntries, selectorFrom } from '../lib/select.js'
 import {
   agentsCandidates,
   agentsSnippet,
@@ -656,6 +663,186 @@ async function cmdList(args) {
   process.stdout.write(`${formatEntryList(shown, { root: info.root, showPaths: args.paths === true })}\n`)
 }
 
+function selectFrom(args, info, options = {}) {
+  const skip = new Set(options.skip ?? [])
+  return selectEntries(readEntries(info), info.root, selectorFrom({
+    terms: args._,
+    status: skip.has('status') ? undefined : args.status,
+    name: skip.has('name') ? undefined : args.name,
+    title: skip.has('title') ? undefined : args.title,
+    workspace: skip.has('workspace') ? undefined : args.workspace,
+    id: skip.has('id') ? undefined : args.id,
+    since: args.since,
+    before: args.before,
+  }))
+}
+
+function describeMatches(matches) {
+  return matches.map((item, index) => {
+    const target = item.resolvedPath ?? item.entry.path
+    return `  ${index + 1}. ${entryLabel(item.entry)} — ${item.entry.status} · ${item.entry.updated} — ${target}`
+  }).join('\n')
+}
+
+function selectOne(args, info, options = {}) {
+  const selected = selectFrom(args, info, options)
+  if (selected.matches.length === 0) fail(`没有匹配的交接：${args._.join(' ') || '（无术语）'}`, 1)
+  if (selected.matches.length > 1) {
+    fail(`命中 ${selected.matches.length} 条，请用更精确的术语（支持 id 前缀）：\n${describeMatches(selected.matches)}`, 2)
+  }
+  return selected.matches[0]
+}
+
+async function cmdFind(args) {
+  const info = catalog(args)
+  const selected = selectFrom(args, info)
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({ root: info.root, ...selected }, null, 2)}\n`)
+    return
+  }
+  if (selected.matches.length === 0) {
+    process.stdout.write('没有匹配的交接。\n')
+    return
+  }
+  process.stdout.write(`${formatEntryList(selected.matches.map((item) => item.entry), { root: info.root, showPaths: args.paths === true })}\n`)
+}
+
+async function cmdShow(args) {
+  const info = catalog(args)
+  const match = selectOne(args, info)
+  const abs = match.resolvedPath ?? match.entry.path
+  const exists = existsSync(abs)
+  const payload = { ...match.entry, id: entryId(match.entry), resolvedPath: abs, exists }
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    return
+  }
+  const lines = []
+  if (match.entry.name !== '') lines.push(`名称：${match.entry.name}`)
+  lines.push(`标题：${match.entry.title}`)
+  lines.push(`状态：${match.entry.status} · ${match.entry.updated}`)
+  if (match.entry.workspace !== '') lines.push(`工作区：${match.entry.workspace}`)
+  lines.push(`id：${payload.id}`)
+  if (!exists) {
+    lines.push(`文件：（缺失）${abs}`)
+    process.stdout.write(`${lines.join('\n')}\n`)
+    process.exitCode = 1
+    return
+  }
+  const stat = statSync(abs)
+  lines.push(`文件：${abs}（${Math.round((stat.size / 1024) * 10) / 10}KB）`)
+  lines.push(`接棒码：${makeCodes(abs).short}`)
+  try {
+    const text = readFileSync(abs, 'utf8')
+    lines.push(`七节：${sectionDigest(text)}`)
+    const header = parseHeader(text) ?? {}
+    const age = ageHours(header.created)
+    if (age !== null && age >= 12) {
+      lines.push(`提示：写于 ${age >= 48 ? `${Math.round(age / 24)} 天` : `${Math.round(age)} 小时`}前，接手前先跑 baton drift`)
+    }
+  } catch {
+    // 读不动就只报文件本身
+  }
+  process.stdout.write(`${lines.join('\n')}\n`)
+}
+
+async function cmdSet(args) {
+  const fields = ['name', 'title', 'workspace'].filter((key) => typeof args[key] === 'string')
+  if (fields.length === 0) fail('set 至少给 --name / --title / --workspace 之一')
+  const info = catalog(args)
+  const match = selectOne(args, info, { skip: ['name', 'title', 'workspace'] })
+  const abs = match.resolvedPath ?? match.entry.path
+  if (!existsSync(abs)) fail(`文件不存在：${abs}`, 1)
+  const text = readFileSync(abs, 'utf8').replace(/^\uFEFF/u, '')
+  const header = parseHeader(text)
+  if (header === null || !header.id || !header.created) fail(`目标不是有效的 baton:v1 交接文档：${abs}`, 1)
+  const before = verifyDocument(text)
+  if (!before.ok) fail(`现有交接文档校验不通过，拒绝改：${before.problems.join('; ')}`, 1)
+  const next = applyMetadata(text, { name: args.name, title: args.title })
+  const after = verifyDocument(next)
+  if (!after.ok) fail(`改完校验不通过：${after.problems.join('; ')}`, 1)
+  const tmp = `${abs}.${process.pid}.${Date.now()}.tmp`
+  try {
+    await writeFile(tmp, next, 'utf8')
+    await rename(tmp, abs)
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {})
+    fail(`写入失败，原文件未改动：${error instanceof Error ? error.message : String(error)}`, 1)
+  }
+  const title = typeof args.title === 'string' && args.title.trim() !== '' ? args.title.trim() : docTitle(next, basename(abs))
+  const touched = await touchIndexEntry(info.root, abs, {
+    title,
+    name: args.name === undefined ? undefined : args.name,
+    workspace: args.workspace,
+  }).catch(() => ({ updated: false }))
+  const out = {
+    file: abs,
+    title,
+    name: args.name === undefined ? match.entry.name : args.name,
+    registered: touched.updated === true,
+  }
+  process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
+}
+
+async function cmdRm(args) {
+  const mode = typeof args.doc === 'string' ? args.doc : 'keep'
+  if (!['keep', 'archive', 'delete'].includes(mode)) fail('--doc 只能是 keep / archive / delete', 2)
+  if (mode === 'delete' && args.yes !== true) fail('删除文件需要 --yes（只想摘索引就不用带 --doc delete）', 1)
+  const info = catalog(args)
+  const selected = selectFrom(args, info)
+  if (selected.matches.length === 0) fail(`没有匹配的交接：${args._.join(' ') || '（无术语）'}`, 1)
+  if (selected.matches.length > 1 && args.all !== true) {
+    fail(`命中 ${selected.matches.length} 条，加 --all 才会一起处理：\n${describeMatches(selected.matches)}`, 2)
+  }
+  const open = selected.matches.filter((item) => item.entry.status !== STATUS_CLOSED)
+  if (open.length > 0 && args.force !== true) {
+    fail(`其中 ${open.length} 条还在用（进行中/已接手），先 close 或加 --force：\n${describeMatches(open)}`, 1)
+  }
+  const results = []
+  for (const item of selected.matches) {
+    const abs = item.resolvedPath ?? item.entry.path
+    const row = { path: item.entry.path, label: entryLabel(item.entry), doc: 'kept' }
+    if (!existsSync(abs)) {
+      row.doc = 'missing'
+      results.push(row)
+      continue
+    }
+    if (mode === 'archive') {
+      const moved = await archiveDocument(info.root, abs)
+      row.doc = moved.moved ? `archived → ${moved.to}` : `未归档：${moved.reason}`
+      if (!moved.moved && args.force !== true) {
+        results.push(row)
+        continue
+      }
+    } else if (mode === 'delete') {
+      const deleted = await deleteDocument(info.root, abs)
+      row.doc = deleted.deleted ? 'deleted' : `未删除：${deleted.reason}`
+      if (!deleted.deleted) {
+        results.push(row)
+        continue
+      }
+    }
+    results.push(row)
+  }
+  const droppable = results.filter((row) => !row.doc.startsWith('未'))
+  const dropped = await removeIndexRows(info.root, droppable.map((row) => row.path))
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({ root: info.root, mode, removedRows: dropped.removed, results }, null, 2)}\n`)
+    return
+  }
+  for (const row of results) process.stdout.write(`- ${row.label}：文档 ${row.doc}\n`)
+  process.stdout.write(`已从索引摘掉 ${dropped.removed} 条\n`)
+}
+
+async function cmdStatusSet(args, status) {
+  const info = catalog(args)
+  const match = selectOne(args, info)
+  const abs = match.resolvedPath ?? match.entry.path
+  const result = await touchIndexEntry(info.root, abs, { status })
+  if (!result.updated) fail(`没改成：${result.reason}`, 1)
+  process.stdout.write(`已更新索引：${entryLabel(match.entry)} → ${status}\n`)
+}
+
 async function cmdResolve(args) {
   const info = catalog(args)
   const entries = readEntries(info)
@@ -747,16 +934,22 @@ const commands = {
   adopt: cmdAdopt,
   archive: cmdArchive,
   check: cmdCheck,
+  close: (args) => cmdStatusSet(args, STATUS_CLOSED),
   code: cmdCode,
   doctor: cmdDoctor,
   drift: cmdDrift,
   entry: cmdEntry,
+  find: cmdFind,
   init: cmdInit,
   list: cmdList,
   new: cmdNew,
   prune: cmdPrune,
+  reopen: (args) => cmdStatusSet(args, STATUS_OPEN),
   resolve: cmdResolve,
+  rm: cmdRm,
   scan: cmdScan,
+  set: cmdSet,
+  show: cmdShow,
   snippet: cmdSnippet,
   status: cmdStatus,
   sync: cmdSync,
@@ -786,6 +979,12 @@ function main() {
         '  baton code <file> [--workspace .] [--long] [--json]\n' +
         '  baton archive <file> [--status 进行中]       校验后登记进索引\n' +
         '  baton list [--open] [--paths] [--json]       按状态分组列出（组内按时间倒序）\n' +
+        '  baton find [术语] [--status S] [--since 7d] [--workspace W]  按选择器筛选\n' +
+        '  baton show <术语|id> [--json]                看一条的详情与七节摘要\n' +
+        '  baton set <术语> [--name X] [--title Y] [--workspace W]      改元数据（同步文档头）\n' +
+        '  baton rm <术语> [--doc keep|archive|delete] [--yes] [--all]  摘索引，默认不动文件\n' +
+        '  baton close <术语>                          把状态改成已关闭\n' +
+        '  baton reopen <术语>                         把已关闭的改回进行中\n' +
         '  baton status [--stale-days 7] [--closed-days 30] [--max-closed 20] [--json]\n' +
         '  baton drift <file> [--workspace <目录>] [--stale-hours 12] [--force]\n' +
         '  baton resolve [--json]                       裸标记该接哪份（唯一 / 有歧义 / 没有）\n' +
@@ -803,4 +1002,6 @@ function main() {
 }
 
 main()
+
+
 

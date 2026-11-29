@@ -67,6 +67,8 @@ dsh plugin --profile desktop add "file:/绝对路径/dsh-handoff-baton"
 | `/baton snippet` | 打印要贴进 AGENTS.md 的规则块。 |
 | `/baton status` | 查看上下文用量与索引概况。 |
 | `/baton list` | 按状态分组列出已有交接，组内按时间倒序。 |
+| `/baton find [术语]` | 按名称 / 标题 / id / 路径筛选。 |
+| `/baton show <术语>` | 看一条的详情：路径、id、七节摘要。 |
 | `/baton help` | 用法。 |
 
 `/baton` 与 `/baton pick` 只将一条指令排入对话，文档仍由模型撰写；`status` 与 `list` 直接回答，不产生模型调用。
@@ -113,6 +115,11 @@ node bin/baton.mjs code 2026-11-29-0045-x.md [--long]
 node bin/baton.mjs entry "⟦baton⟧ x.md"
 node bin/baton.mjs archive x.md [--status 进行中]
 node bin/baton.mjs list [--open] [--paths]
+node bin/baton.mjs find [术语] [--status S] [--since 7d] [--workspace W]
+node bin/baton.mjs show <术语|id> [--json]
+node bin/baton.mjs set <术语> [--name X] [--title Y] [--workspace W]
+node bin/baton.mjs rm <术语> [--doc keep|archive|delete] [--yes] [--all] [--force]
+node bin/baton.mjs close <术语> / reopen <术语>
 node bin/baton.mjs status [--stale-days 7] [--closed-days 30] [--max-closed 20]
 node bin/baton.mjs drift 2026-11-29-0045-x.md [--workspace <目录>] [--force]
 node bin/baton.mjs resolve [--json]

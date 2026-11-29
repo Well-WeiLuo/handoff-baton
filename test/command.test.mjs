@@ -46,6 +46,17 @@ test('/baton 维护类动词走命令，不当作名称', () => {
   assert.deepEqual(parseBatonCommand('钩锁'), { action: 'write', name: '钩锁' })
 })
 
+test('/baton show / find 只读直达，破坏性动词只给用法', () => {
+  assert.deepEqual(parseBatonCommand('show 钩锁'), { action: 'show', term: '钩锁' })
+  assert.deepEqual(parseBatonCommand('find 时之跃'), { action: 'find', term: '时之跃' })
+  assert.equal(parseBatonCommand('rm 钩锁').action, 'destructive')
+  assert.equal(parseBatonCommand('删 钩锁').action, 'destructive')
+  assert.equal(parseBatonCommand('改名 钩锁').action, 'destructive')
+  assert.equal(parseBatonCommand('close 钩锁').action, 'destructive')
+  // 仍然能当名称写交接
+  assert.deepEqual(parseBatonCommand('钩锁'), { action: 'write', name: '钩锁' })
+})
+
 test('写交接的提示词不带标记，接手带标记', () => {
   const write = writePrompt()
   assert.ok(!write.startsWith('⟦baton⟧'))

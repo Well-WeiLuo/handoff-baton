@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 · 2026-11-29
+
+索引可操作：能按属性找到一条再改、删、看。
+
+- 新增统一选择器：位置参数按「完整路径 → 精确名称 → id 前缀 → 标题包含 → 路径包含」匹配，flag 过滤 `--status / --since / --before / --workspace / --name / --title / --id`；命中多条一律列候选，`--all` 才批量
+- 新增 `baton find`：按选择器筛，输出同 list；`baton show <术语>`：路径、id、接棒码、七节摘要
+- 新增 `baton set <术语> --name/--title/--workspace`：只改元数据，同时写回文档头与 H1，文件名不动
+- 新增 `baton rm <术语> [--doc keep|archive|delete]`：默认只摘索引行；archive 搬进 archive/；delete 才删文件并要 `--yes`；还在用的条目要 `--force`；跨链接或目录外一律不搬不删
+- 新增 `baton close / baton reopen`
+- `/baton show` / `/baton find` 只读直达；rm / set / close 这类破坏性动词在斜杠里只给用法与确认提示
+- 测试 114 项（新增 select 8 项、命令解析 1 项）
+
 ## 0.5.3 · 2026-11-29
 
 列表可读性：多条交接不再堆在一起。
