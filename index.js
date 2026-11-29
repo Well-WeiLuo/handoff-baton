@@ -28,6 +28,7 @@ import {
   writeHandoff,
 } from './lib/protocol.js'
 import { normalizeKey, resolveRowPath, samePath } from './lib/paths.js'
+import { formatEntryList } from './lib/format.js'
 import {
   agentsSnippet,
   bootstrapDir,
@@ -252,7 +253,7 @@ async function installCommands(ctx, config) {
             '- doctor：体检目录、索引、路由与 AGENTS.md 规则块',
             '- snippet：打印要贴进 AGENTS.md 的规则块',
             '- status：查看上下文用量与索引概况',
-            '- list：列出已有交接',
+            '- list：按状态分组列出已有交接（组内按时间倒序）',
           ].join('\n'),
         }
       }
@@ -290,7 +291,11 @@ async function installCommands(ctx, config) {
         return { kind: 'success', text: lines.join('\n') }
       }
       if (parsed.action === 'list') {
-        return { kind: 'success', text: listText(listDocs(invocation?.agent)) }
+        const info = catalogOf(invocation?.agent)
+        if (!info.initialized) {
+          return { kind: 'error', text: `还没有交接目录（找不到 ${join(bootstrapDir(), 'INDEX.md')}）。先运行 baton init 选择位置。` }
+        }
+        return { kind: 'success', text: formatEntryList(entriesOf(invocation?.agent), { root: info.root }) }
       }
       if (parsed.action === 'snippet') {
         const info = catalogOf(invocation?.agent)

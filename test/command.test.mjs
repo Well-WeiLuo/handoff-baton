@@ -1,4 +1,4 @@
-﻿/**
+/**
  * `/baton` 指令的语法与话术：纯函数，不依赖宿主。
  */
 import test from 'node:test'

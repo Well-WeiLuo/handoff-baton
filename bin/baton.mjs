@@ -52,6 +52,7 @@ import {
 import { inspectIndex } from '../lib/maintenance.js'
 import { DEFAULT_STALE_HOURS, ageHours, parseKeyFiles, summarizeDrift } from '../lib/drift.js'
 import { resolveRowPath, toIndexPath } from '../lib/paths.js'
+import { formatEntryList } from '../lib/format.js'
 import {
   agentsCandidates,
   agentsSnippet,
@@ -643,23 +644,16 @@ async function cmdList(args) {
   const info = catalog(args)
   const entries = readEntries(info)
   const openOnly = args.open === true
-  const rows = entries
-    .filter((entry) => !openOnly || entry.status !== STATUS_CLOSED)
-    .map((entry) => {
-      const abs = resolveRowPath(info.root, entry.path)
-      const mark = abs !== null && existsSync(abs) ? '' : ' — 文件缺失'
-      const workspace = entry.workspace === '' ? '' : ` · ${entry.workspace}`
-      return `${entryLabel(entry)} — ${entry.status} · ${entry.updated}${workspace} — ${entry.path}${mark}`
-    })
+  const shown = entries.filter((entry) => !openOnly || entry.status !== STATUS_CLOSED)
   if (args.json) {
     process.stdout.write(`${JSON.stringify({ root: info.root, entries }, null, 2)}\n`)
     return
   }
-  if (rows.length === 0) {
+  if (shown.length === 0) {
     process.stdout.write(openOnly ? '当前没有进行中的交接\n' : '索引还是空的\n')
     return
   }
-  for (const row of rows) process.stdout.write(`${row}\n`)
+  process.stdout.write(`${formatEntryList(shown, { root: info.root, showPaths: args.paths === true })}\n`)
 }
 
 async function cmdResolve(args) {
@@ -791,7 +785,7 @@ function main() {
         '  baton verify <file> [--strict] [--json]\n' +
         '  baton code <file> [--workspace .] [--long] [--json]\n' +
         '  baton archive <file> [--status 进行中]       校验后登记进索引\n' +
-        '  baton list [--open] [--json]                 列出索引条目与文件是否存在\n' +
+        '  baton list [--open] [--paths] [--json]       按状态分组列出（组内按时间倒序）\n' +
         '  baton status [--stale-days 7] [--closed-days 30] [--max-closed 20] [--json]\n' +
         '  baton drift <file> [--workspace <目录>] [--stale-hours 12] [--force]\n' +
         '  baton resolve [--json]                       裸标记该接哪份（唯一 / 有歧义 / 没有）\n' +
@@ -809,3 +803,4 @@ function main() {
 }
 
 main()
+

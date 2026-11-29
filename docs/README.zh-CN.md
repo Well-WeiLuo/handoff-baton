@@ -1,4 +1,4 @@
-﻿# 任务交接棒 · dsh-handoff-baton
+# 任务交接棒 · dsh-handoff-baton
 
 [English](https://github.com/Well-WeiLuo/handoff-baton/blob/main/README.md) | 简体中文
 
@@ -66,7 +66,7 @@ dsh plugin --profile desktop add "file:/绝对路径/dsh-handoff-baton"
 | `/baton doctor` | 体检目录、索引、路由与 AGENTS.md 规则块。 |
 | `/baton snippet` | 打印要贴进 AGENTS.md 的规则块。 |
 | `/baton status` | 查看上下文用量与索引概况。 |
-| `/baton list` | 列出已有交接。 |
+| `/baton list` | 按状态分组列出已有交接，组内按时间倒序。 |
 | `/baton help` | 用法。 |
 
 `/baton` 与 `/baton pick` 只将一条指令排入对话，文档仍由模型撰写；`status` 与 `list` 直接回答，不产生模型调用。
@@ -112,7 +112,7 @@ node bin/baton.mjs verify 2026-11-29-0045-x.md [--strict]
 node bin/baton.mjs code 2026-11-29-0045-x.md [--long]
 node bin/baton.mjs entry "⟦baton⟧ x.md"
 node bin/baton.mjs archive x.md [--status 进行中]
-node bin/baton.mjs list [--open]
+node bin/baton.mjs list [--open] [--paths]
 node bin/baton.mjs status [--stale-days 7] [--closed-days 30] [--max-closed 20]
 node bin/baton.mjs drift 2026-11-29-0045-x.md [--workspace <目录>] [--force]
 node bin/baton.mjs resolve [--json]

@@ -1,4 +1,4 @@
-﻿# Task Handoff Baton · dsh-handoff-baton
+# Task Handoff Baton · dsh-handoff-baton
 
 English | [简体中文](https://github.com/Well-WeiLuo/handoff-baton/blob/main/docs/README.zh-CN.md)
 
@@ -66,7 +66,7 @@ For another model, or a host without the skill installed, use the long form:
 | `/baton doctor` | Check the catalog, the index, every route, and the AGENTS.md rule block. |
 | `/baton snippet` | Print the AGENTS.md rule block. |
 | `/baton status` | Context usage plus an index summary. |
-| `/baton list` | List existing handoffs. |
+| `/baton list` | List handoffs grouped by status, newest first. |
 | `/baton help` | Usage. |
 
 `/baton` and `/baton pick` only queue a sentence for the next turn; the model still writes the document. `status` and `list` answer immediately and cost no model call.
@@ -112,7 +112,7 @@ node bin/baton.mjs verify 2026-11-29-0045-x.md [--strict]
 node bin/baton.mjs code 2026-11-29-0045-x.md [--long]
 node bin/baton.mjs entry "⟦baton⟧ x.md"
 node bin/baton.mjs archive x.md [--status 进行中]
-node bin/baton.mjs list [--open]
+node bin/baton.mjs list [--open] [--paths]
 node bin/baton.mjs status [--stale-days 7] [--closed-days 30] [--max-closed 20]
 node bin/baton.mjs drift 2026-11-29-0045-x.md [--workspace <dir>] [--force]
 node bin/baton.mjs resolve [--json]
