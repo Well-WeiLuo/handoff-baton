@@ -12,7 +12,7 @@
     "./bin/baton.mjs": "./bin/baton.mjs"
   },
   "bin": {
-    "baton": "./bin/baton.mjs"
+    "baton": "bin/baton.mjs"
   },
   "files": [
     "index.js",
