@@ -148,7 +148,7 @@ node bin/baton.mjs prune [--older-than 30] [--apply]
 
 ## 提醒如何工作
 
-插件订阅两个宿主事件：`session/event` 用于获取 token 用量与上下文窗口，`agent/pre-step` 用于在每轮开始时判定一次。
+插件订阅两个宿主事件：`session/event` 用于获取 token 用量与上下文窗口，`agent/pre-step` 在每一步判定——越线即提醒，不再等下一轮；过半那档仍只在轮首说。
 
 判定在插件进程内完成，不消耗 token。只有当跨越阈值时才注入一行（约 25 token），且每会话每档最多一次——分别在 60%、80%、以及发生压缩之后。没有逐轮轮询，也没有周期性提示。
 

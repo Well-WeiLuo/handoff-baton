@@ -1,11 +1,12 @@
 {
   "name": "dsh-handoff-baton",
-  "version": "0.6.0",
+  "version": "0.7.2",
   "description": "交接棒：上下文快满时自动判断、归档并生成跨模型接棒码的 DeepSeek Harness 插件与通用技能",
   "type": "module",
   "main": "index.js",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./skill": "./skills/baton/SKILL.md",
@@ -16,6 +17,7 @@
   },
   "files": [
     "index.js",
+    "client.js",
     "cordis.patch.yml",
     "bin",
     "lib",
@@ -41,6 +43,11 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
     }
   },
   "engines": {

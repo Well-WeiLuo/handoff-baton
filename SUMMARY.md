@@ -58,7 +58,7 @@
 插件挂两个宿主事件：
 
 - `session/event`：读 `assistant/message` 的 `usage`（未缓存输入 + 缓存读 + 缓存写 + 输出）和 `request/context` 的 `contextWindow`
-- `agent/pre-step`：每一轮第一步，判定是否跨线
+- `agent/pre-step`：每一步判定是否跨线（过半只在轮首，80% 与压缩后越线即插）
 
 判定全在插件进程里，0 token。只有跨 60%、跨 80%、压缩发生后，才各注入一行（约 25 token，每会话每档一次）。压缩那条最重要——它是唯一"已经出事"的硬信号，早期细节这时已经被摘要替换了。
 

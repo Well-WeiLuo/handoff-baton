@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import {
   createPressureState,
   contextTokens,
+  hydrateWindow,
   observePressure,
   pickNudge,
 } from '../lib/nudge.js'
@@ -84,6 +85,23 @@ test('没有窗口或用量时不吭声', () => {
   assert.equal(pickNudge(onlyUsage), null)
 })
 
+test('中途加载：补了窗口后，只有 usage 也能判档', () => {
+  const state = fed([
+    ['assistant/message', { usage: { inputTokens: 500000 } }],
+  ])
+  assert.equal(pickNudge(state), null)
+  hydrateWindow(state, WINDOW)
+  assert.equal(state.window, WINDOW)
+  const n = pickNudge(state)
+  assert.equal(n?.kind, 'warn')
+})
+
+test('补窗口不覆盖已有窗口', () => {
+  const state = fed([['request/context', { contextWindow: WINDOW }]])
+  hydrateWindow(state, 1000)
+  assert.equal(state.window, WINDOW)
+})
+
 test('阈值可配，非法值回落默认', () => {
   const state = fed([
     ['request/context', { contextWindow: WINDOW }],
@@ -110,4 +128,28 @@ test('minTokens 不会推迟交接线，只是整体静音', () => {
   ])
   assert.equal(pickNudge({ ...nearLine }, { minTokens: 800000 }), null)
   assert.equal(pickNudge({ ...nearLine }, { minTokens: 700000 }).kind, 'handoff')
+})
+
+test('过半只在轮首说，轮中不插话', () => {
+  const warn = fed([
+    ['request/context', { contextWindow: WINDOW }],
+    ['assistant/message', { usage: { inputTokens: 500000 } }],
+  ])
+  assert.equal(pickNudge({ ...warn }, { atTurnStart: false }), null)
+  assert.equal(pickNudge(warn).kind, 'warn')
+})
+
+test('交接线与压缩后可以轮中插话', () => {
+  const near = fed([
+    ['request/context', { contextWindow: WINDOW }],
+    ['assistant/message', { usage: { inputTokens: 700000 } }],
+  ])
+  assert.equal(pickNudge({ ...near }, { atTurnStart: false }).kind, 'handoff')
+
+  const compacted = fed([
+    ['request/context', { contextWindow: WINDOW }],
+    ['assistant/message', { usage: { inputTokens: 100000 } }],
+    ['compaction/end', {}],
+  ])
+  assert.equal(pickNudge({ ...compacted }, { atTurnStart: false }).kind, 'compaction')
 })

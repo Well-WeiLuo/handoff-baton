@@ -148,7 +148,7 @@ node bin/baton.mjs prune [--older-than 30] [--apply]
 
 ## How reminders work
 
-The plugin subscribes to two host events: `session/event` for token usage and the context window, and `agent/pre-step` to decide once per turn.
+The plugin subscribes to two host events: `session/event` for token usage and the context window, and `agent/pre-step` to decide at every step — the reminder fires at the crossing step, not only at the first step of a turn.
 
 Detection runs in the plugin process and costs no tokens. Only when a threshold is crossed does it inject a single line (about 25 tokens), at most once per session per tier — at 60%, at 80%, and after a compaction. There is no per-turn polling and no periodic prompt.
 

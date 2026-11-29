@@ -44,6 +44,7 @@ import {
   DEFAULT_HANDOFF_RATIO,
   DEFAULT_WARN_RATIO,
   createPressureState,
+  hydrateWindow,
   observePressure,
   pickNudge,
 } from './lib/nudge.js'
@@ -155,12 +156,24 @@ function pressureStateFor(key) {
  * 压力提醒钩子。
  *
  * 判定全在插件进程里（0 token），只有真跨线时才往上下文塞一行；
- * 每档每会话只说一次。钩子挂了也只影响提醒，不影响工具和技能。
+ * 每档每会话只说一次，越线即说（过半那档等轮首）。钩子挂了也只影响提醒，不影响工具和技能。
  */
 async function installNudge(ctx, config) {
+  // 会话中途加载 / 续接时 request/context 已经过去，主动从 session 补窗口
+  const hydrateState = (state, session) => {
+    if (!state || state.window > 0) return
+    try {
+      const route = typeof session?.requestContext === 'function' ? session.requestContext() : null
+      hydrateWindow(state, route?.contextWindow)
+    } catch {
+      // 补窗口是尽力而为；失败仍保留原来的静默降级
+    }
+  }
+
   ctx.on('session/event', (session, event) => {
     try {
       const state = pressureStateFor(session)
+      hydrateState(state, session)
       observePressure(state, event?.type, event?.data)
     } catch {
       // 会话事件是尽力而为的旁路，永不影响主流程
@@ -172,14 +185,16 @@ async function installNudge(ctx, config) {
     try {
       if (!decision || decision.kind === 'reject') return decision
       if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
-      // 只在每一轮的第一步问一次，避免工具循环里反复插话
-      if (payload?.step !== 1) return decision
-      const state = pressureStateFor(payload?.agent?.session ?? payload?.agent)
+      const session = payload?.agent?.session ?? payload?.agent
+      const state = pressureStateFor(session)
+      hydrateState(state, session)
       const nudge = pickNudge(state, {
         warnRatio: config.warnRatio,
         handoffRatio: config.handoffRatio,
         minTokens: config.minTokens,
         marker: ENTRY_MARKER,
+        // 越线即说：交接线与压缩后可以在轮中插；过半那档仍只在轮首，避免打断工具循环
+        atTurnStart: payload?.step === 1,
       })
       if (nudge === null) return decision
       const message = createUserMessage({
