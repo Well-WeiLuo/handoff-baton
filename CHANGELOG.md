@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 · 2026-11-29
+
+仓库迁移。
+
+- GitHub 用户名由 WeiLuo114514 改为 Well-WeiLuo，`repository` / `homepage` / `bugs` 与 README 互链同步更新
+- 旧地址由 GitHub 301 重定向到新仓库，已发布的 0.4.0 里的链接仍然可用
+
 ## 0.4.0 · 2026-11-29
 
 接手前的漂移检查。
@@ -23,7 +30,7 @@ npm 页面语言修正。
 文档与元数据修正。
 
 - README 的中英文互链改为 GitHub 绝对地址，npm 页面不再跳到 404
-- `package.json` 补 `homepage` / `bugs`，`repository` 指向 WeiLuo114514/handoff-baton
+- `package.json` 补 `homepage` / `bugs`，`repository` 指向 Well-WeiLuo/handoff-baton
 
 ## 0.3.0 · 2026-11-29
 

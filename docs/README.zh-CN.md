@@ -1,6 +1,6 @@
 # 任务交接棒 · dsh-handoff-baton
 
-[English](https://github.com/WeiLuo114514/handoff-baton/blob/main/README.md) | 简体中文
+[English](https://github.com/Well-WeiLuo/handoff-baton/blob/main/README.md) | 简体中文
 
 把「一条会话聊到爆」变成「一份文档 + 一个标记」。
 

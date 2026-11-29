@@ -1,6 +1,6 @@
 {
   "name": "dsh-handoff-baton",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "交接棒：上下文快满时自动判断、归档并生成跨模型接棒码的 DeepSeek Harness 插件与通用技能",
   "type": "module",
   "main": "index.js",
@@ -64,11 +64,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/WeiLuo114514/handoff-baton.git"
+    "url": "git+https://github.com/Well-WeiLuo/handoff-baton.git"
   },
-  "homepage": "https://github.com/WeiLuo114514/handoff-baton#readme",
+  "homepage": "https://github.com/Well-WeiLuo/handoff-baton#readme",
   "bugs": {
-    "url": "https://github.com/WeiLuo114514/handoff-baton/issues"
+    "url": "https://github.com/Well-WeiLuo/handoff-baton/issues"
   },
   "publishConfig": {
     "access": "public"
