@@ -1,6 +1,6 @@
 # Task Handoff Baton · dsh-handoff-baton
 
-English | [简体中文](https://github.com/WeiLuo114514/handoff-baton/blob/main/README.zh-CN.md)
+English | [简体中文](https://github.com/WeiLuo114514/handoff-baton/blob/main/docs/README.zh-CN.md)
 
 Turn "one conversation that keeps growing" into "one document plus one marker".
 

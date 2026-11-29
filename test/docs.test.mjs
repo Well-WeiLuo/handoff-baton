@@ -13,7 +13,7 @@ import { parseHeader, renderDocument, workspaceLabel } from '../lib/protocol.js'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (file) => readFileSync(join(ROOT, file), 'utf8')
-const DOCS = ['README.md', 'README.zh-CN.md', 'skills/baton/SKILL.md', 'skills/baton/references/PROTOCOL.md']
+const DOCS = ['README.md', 'docs/README.zh-CN.md', 'skills/baton/SKILL.md', 'skills/baton/references/PROTOCOL.md']
 
 test('SKILL.md frontmatter 可被宿主解析且描述含触发词', () => {
   const text = read('skills/baton/SKILL.md')
@@ -27,7 +27,7 @@ test('SKILL.md frontmatter 可被宿主解析且描述含触发词', () => {
 })
 
 test('文档里提到的 CLI 路径都真实存在', () => {
-  const mustMention = ['README.md', 'README.zh-CN.md', 'skills/baton/SKILL.md']
+  const mustMention = ['README.md', 'docs/README.zh-CN.md', 'skills/baton/SKILL.md']
   for (const doc of DOCS) {
     const text = read(doc)
     const refs = [...text.matchAll(/node\s+<?[^\s`]*?(bin\/baton\.mjs)/gu)].map((m) => m[1])
@@ -104,7 +104,7 @@ test('裸标记歧义有「先问不猜」的规矩', () => {
 })
 
 test('对外文档写清了 /baton 指令', () => {
-  for (const doc of ['README.md', 'README.zh-CN.md', 'skills/baton/SKILL.md', 'docs/DETAIL.md']) {
+  for (const doc of ['README.md', 'docs/README.zh-CN.md', 'skills/baton/SKILL.md', 'docs/DETAIL.md']) {
     assert.ok(read(doc).includes('/baton'), `${doc} 没有提 /baton 指令`)
   }
 })
@@ -116,7 +116,7 @@ test('locale 元信息齐全且正文存在', () => {
     assert.ok(meta.description && meta.description.trim() !== '', `${file} 缺 description`)
     assert.ok(existsSync(join(ROOT, meta.detail)), `${file} 指向不存在的正文：${meta.detail}`)
   }
-  for (const doc of ['docs/DETAIL.md', 'docs/DETAIL.en.md', 'README.md', 'README.zh-CN.md']) {
+  for (const doc of ['docs/DETAIL.md', 'docs/DETAIL.en.md', 'README.md', 'docs/README.zh-CN.md']) {
     assert.ok(read(doc).includes('⟦baton⟧'), `${doc} 缺少接棒标记说明`)
   }
 })
