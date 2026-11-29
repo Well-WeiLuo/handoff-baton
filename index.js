@@ -58,16 +58,8 @@ import {
   DEFAULT_STALE_DAYS,
   inspectIndex,
 } from './lib/maintenance.js'
-
-// 注入用到的宿主模块：拿不到就退化成"只注册技能和工具"，插件照样能装。
-async function loadCreateUserMessage() {
-  try {
-    const mod = await import('@deepseek-ai/dsh-llm')
-    return typeof mod.createUserMessage === 'function' ? mod.createUserMessage : undefined
-  } catch {
-    return undefined
-  }
-}
+import { createUserMessage } from './lib/message.js'
+import { enqueueCommand, queueFailureText } from './lib/queue.js'
 
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url))
 const SKILL_PATH = join(PACKAGE_ROOT, 'skills', 'baton', 'SKILL.md')
@@ -162,9 +154,6 @@ function pressureStateFor(key) {
  * 每档每会话只说一次。钩子挂了也只影响提醒，不影响工具和技能。
  */
 async function installNudge(ctx, config) {
-  const createUserMessage = await loadCreateUserMessage()
-  if (createUserMessage === undefined) return
-
   ctx.on('session/event', (session, event) => {
     try {
       const state = pressureStateFor(session)
@@ -210,28 +199,6 @@ async function installNudge(ctx, config) {
 async function installCommands(ctx, config) {
   const commands = typeof ctx.get === 'function' ? ctx.get('commands') : undefined
   if (!commands || typeof commands.register !== 'function') return
-  const createUserMessage = await loadCreateUserMessage()
-
-  const enqueue = (agent, text) => {
-    if (createUserMessage === undefined || agent === undefined) return false
-    const message = createUserMessage({
-      content: [{ type: 'text', text }],
-      source: { kind: 'baton-command', form: 'notice', summary: '/baton' },
-    })
-    if (typeof agent.followup === 'function') {
-      agent.followup(message)
-      return true
-    }
-    if (typeof agent.send === 'function') {
-      agent.send(message, 'next-turn', true)
-      return true
-    }
-    if (agent.inbox && typeof agent.inbox.append === 'function') {
-      agent.inbox.append('next-turn', message)
-      return true
-    }
-    return false
-  }
 
   const workspaceOf = (agent) => {
     const cwd = agent?.session?.header?.cwd
@@ -386,9 +353,8 @@ async function installCommands(ctx, config) {
               const targetAbs = resolveRowPath(info.root, target.path)
               if (targetAbs !== null && existsSync(targetAbs)) {
                 const text = pickPrompt(targetAbs, ENTRY_MARKER) + driftHint(entries, targetAbs, info.root)
-                if (!enqueue(invocation?.agent, text)) {
-                  return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
-                }
+                const failure = enqueueCommand(invocation?.agent, text)
+                if (failure !== null) return queueFailureText(failure, text)
                 return { kind: 'success', text: `已排入队列：接手「${target.name}」（${targetAbs}）。` }
               }
             }
@@ -399,9 +365,8 @@ async function installCommands(ctx, config) {
             return { kind: 'error', text: `未找到 ${parsed.path}（也没有这个名称）。已有交接：\n${listText(listDocs(invocation?.agent))}` }
           }
           const text = pickPrompt(abs, ENTRY_MARKER) + driftHint(entries, abs, info.root)
-          if (!enqueue(invocation?.agent, text)) {
-            return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
-          }
+          const failure = enqueueCommand(invocation?.agent, text)
+          if (failure !== null) return queueFailureText(failure, text)
           return { kind: 'success', text: `已排入队列：接手 ${abs}。` }
         }
         const resolved = resolveIndex(entries)
@@ -415,9 +380,8 @@ async function installCommands(ctx, config) {
             }
           }
           const text = pickPrompt(abs, ENTRY_MARKER) + driftHint(entries, abs, info.root)
-          if (!enqueue(invocation?.agent, text)) {
-            return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
-          }
+          const failure = enqueueCommand(invocation?.agent, text)
+          if (failure !== null) return queueFailureText(failure, text)
           return { kind: 'success', text: `已排入队列：接手 ${abs}（${target.title} · ${target.status}）。` }
         }
         if (resolved.kind === 'ambiguous') {
@@ -431,9 +395,8 @@ async function installCommands(ctx, config) {
         return { kind: 'error', text: `当前没有进行中的交接。已有交接：\n${listText(listDocs(invocation?.agent))}` }
       }
       const text = writePrompt(parsed.name)
-      if (!enqueue(invocation?.agent, text)) {
-        return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
-      }
+      const failure = enqueueCommand(invocation?.agent, text)
+      if (failure !== null) return queueFailureText(failure, text)
       return {
         kind: 'success',
         text: '已排入队列：下一轮开始编写交接，落盘前会先与你确认。',

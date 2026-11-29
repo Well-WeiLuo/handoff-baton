@@ -149,6 +149,19 @@ test('接棒口令带标记与路径', () => {
   assert.ok(codes.long.includes('关键文件'))
 })
 
+test('口令容错：标记后面直接贴列表行也能取到路径', () => {
+  const row = '[[baton]]baton交接测试 — 0.5.1 排队修复与验证 — 已接手 · 2026-11-29T14:58 · DSH_日常 — E:/DSH/projects/dsh-handoff-baton/handoff/2026-11-29-1454-x.md'
+  assert.deepEqual(parseEntryMarker(row), {
+    active: true,
+    marker: '[[baton]]',
+    path: 'E:/DSH/projects/dsh-handoff-baton/handoff/2026-11-29-1454-x.md',
+  })
+  assert.equal(parseEntryMarker('⟦baton⟧ [标题](E:/a.md) — 进行中').path, 'E:/a.md')
+  assert.equal(parseEntryMarker('⟦baton⟧ E:\\DSH\\x\\2026-11-29-y.md').path, 'E:\\DSH\\x\\2026-11-29-y.md')
+  assert.equal(parseEntryMarker('⟦baton⟧ 钩锁').path, '钩锁')
+  assert.equal(parseEntryMarker('⟦baton⟧').path, undefined)
+})
+
 test('口令解析只认第一个非空行', () => {
   assert.deepEqual(parseEntryMarker('⟦baton⟧ handoff/a.md'), {
     active: true,
