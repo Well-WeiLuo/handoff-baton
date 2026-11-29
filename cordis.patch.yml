@@ -1,0 +1,15 @@
+- insert:
+    - id: handoff-baton
+      name: dsh-handoff-baton
+      config:
+        registerSkill: true
+        registerTools: true
+        defaultDir: handoff
+        nudge: true
+        minTokens: 0
+        staleDays: 7
+        closedDays: 30
+        maxClosed: 20
+        warnRatio: 0.6
+        handoffRatio: 0.8
+        registerCommand: true

@@ -1,0 +1,74 @@
+{
+  "name": "dsh-handoff-baton",
+  "version": "0.3.0",
+  "description": "交接棒：上下文快满时自动判断、归档并生成跨模型接棒码的 DeepSeek Harness 插件与通用技能",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./skill": "./skills/baton/SKILL.md",
+    "./bin/baton.mjs": "./bin/baton.mjs"
+  },
+  "bin": {
+    "baton": "./bin/baton.mjs"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "bin",
+    "lib",
+    "skills",
+    "locale",
+    "docs",
+    "examples",
+    "icon.svg",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "handoff",
+    "handover",
+    "compaction",
+    "context",
+    "agent-skill",
+    "baton"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check index.js && node --check bin/baton.mjs && node --check lib/protocol.js"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yvjingrui03/dsh-handoff-baton.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Task Handoff Baton",
+    "description": "When the context is about to run out, turns the current session's work into a handoff document, files it in the index, and emits a continuation phrase a new session can use directly.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}

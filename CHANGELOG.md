@@ -1,0 +1,66 @@
+# Changelog
+
+## 0.3.0 · 2026-11-29
+
+补完整性：先看后写、可续写、可对账、并发安全。
+
+- `baton write --dry-run`：只渲染预览、不写盘；`--quiet` 只打印短码
+- `baton_handoff` 加 `dryRun`：技能改成「先出预览给用户看，点头再落盘」，不再靠提示词自觉
+- 新增 `baton update <file> --json payload.json`：就地改写七节，保留 `id` / `created`，头里加 `updated`，顺带刷新索引标题与时间
+- 新增 `baton sync [--fix]`：目录与索引对账——未登记的补、指向已删文件的删、标题不一致的改；默认只报告
+- `verify` 新增两类告警（章节仍是「（待补）」、单份超 8KB），`--strict` 时告警也算不通过
+- 索引写入加目录锁 + 临时文件原子替换：多窗口同时交接不再互相覆盖，也不会留半截索引
+- `/baton pick` 先查索引再排队：唯一时直接接手并告诉你哪份，多份直接给候选不排队，指定路径先校验存在
+- `--json` 模式下失败也输出 `{ ok: false, error }`
+- 测试 58 项（协议 13 + 文档 12 + 提醒 10 + 指令 7 + 索引 10 + 体检 6）
+- 图标换成正式版：透明底、鲸鱼尾鳍递出接力棒，采用 256 PNG 内嵌 SVG（32KB），旧图备份在 `.preview/icon.old.svg`
+- 全部用户可见文案改为正式书面语：插件名改为「任务交接棒」，工具描述、指令回执、提醒、体检提示、CLI 输出统一术语（接棒口令、进行中、在用）
+- 新增 `COPY.md`：用户可见文案清单，标注可改项与不可改的结构字符串
+- 中英双语：README 改为英文主文档并互链中文版；新增 `docs/DETAIL.en.md`，`locale/en.json` 的 `meta.detail` 指向英文正文（此前英文用户会看到中文详情页）
+
+## 0.2.0 · 2026-11-29
+
+索引维护。
+
+- 索引行升级成 `- [标题](路径) — 状态 · YYYY-MM-DDTHH:mm`，状态三态：进行中 / 已接手 / 已关闭；只有日期的 v1 旧行照读（时间按当天零点）
+- 新增 `baton resolve`：裸标记该接哪份。唯一目标退出 0 并给出路径；多份退出 2 并列候选；全关退出 1
+- 新增 `baton touch <file> --status`：接手即标「已接手」，收尾标「已关闭」，顺带刷新更新时间
+- `baton list` 显示状态与时间，`--open` 只看在用的
+- 新增 `baton prune`：清理「已关闭且超过 N 天」的条目，默认只报告；`--apply` 挪进 `handoff/archive/`，不删除
+- 「最近活跃」改为索引里的更新时间，不再按创建时间；裸标记只在唯一时直接接，多份列候选先问
+- 索引读写忽略 BOM，Windows 编辑器保存过的索引不会污染行
+- 新增 `baton status`：体检索引——在用/已关闭计数、超过 `--stale-days`（默认 7）天没更新的滞留任务、已关闭是否该归档；`/baton status` 也会带同样的提示
+- 写交接后自动体检，有滞留或可清理项就在 stderr 提示一句（不打断 JSON 输出）
+- `resolve` 命中超过 7 天没更新的条目时加一句「可能已经过时」
+- 配置新增 `staleDays`（7）/ `closedDays`（30）/ `maxClosed`（20）
+- 体检是纯数据计算：CLI 与斜杠指令直接给用户看，不花模型调用；只有 `baton_handoff` 工具的 `hints` 会进上下文（且仅在非空时）
+- 测试 54 项（协议 11 + 文档 12 + 提醒 10 + 指令 7 + 索引 8 + 体检 6）
+
+## 0.1.0 · 2026-11-29
+
+首个版本。
+
+- 交接棒协议 v1：HTML 注释头 + 七节正文，跨模型可读
+- 技能 `baton-handoff`：判断压力 → 查用户已有归档习惯 → 确认 → 写文档 → 归档 → 出接棒码
+- 工具 `baton_check`：按 token 数给 ok / warn / handoff 档位
+- 工具 `baton_handoff`：一次调用完成写文档 + 追加索引 + 生成接棒码
+- CLI `baton`：check / init / write / new / verify / code / archive / list，零依赖
+- 自带测试 40 项：协议 11 项（自洽、缺章节、空章节、缺头、打码、slug、id、口令解析、写盘、索引幂等）+ 文档一致性 12 项（frontmatter、CLI 路径、命令清单、文件名约定、头部路径、口令可查、/baton 可查、歧义先问、files/版本）+ 提醒判定 10 项 + 指令解析 7 项
+
+发布前修正：
+
+- 头部 `workspace` 字段不再写绝对路径，只写工作区名或相对路径
+- 技能与 README 的「拷哪个目录」说明改正：CLI 在包根 `bin/` 与 `lib/`，只拷 `skills/baton/` 时走手写路径
+- 新增「没有 CLI 时」降级流程，技能不再隐含依赖 Node 或任何其他插件
+- 新增 `test/docs.test.mjs` 防文档与实现脱节
+- 新增 `PUBLISHING.md`：发布命令统一带 `--userconfig E:\DSH\.npmrc`
+- 接棒口令加标记 `⟦baton⟧`（ASCII 别名 `<<baton>>` / `[[baton]]`）：新会话只认第一个非空行，没标记就当普通对话，避免误触
+- 口令三型：裸标记（接 `handoff/INDEX.md` 最新一条）/ 短码（带路径）/ 长码（自解释，跨模型）
+- CLI 新增 `entry` 子命令识别口令；`code` 默认只打短码，`--long` 才打长码
+- 新增压力提醒钩子：挂 `agent/pre-step` + `session/event`，读 `assistant/message` 的 usage 与 `request/context` 的 contextWindow，在 60% / 80% / 压缩后各提醒一次（每会话每档一次，约 25 token）；判定在插件进程里，0 token
+- 宿主 `@deepseek-ai/dsh-llm` 拿不到时自动降级：只注册技能与工具，不装钩子
+- 配置新增 `nudge` / `warnRatio` / `handoffRatio`
+- 新增 `/baton` 斜杠指令：`/baton [now|标题]` 写交接、`/baton pick [路径]` 接手、`/baton status` 看占比、`/baton list` 列已有交接；写与接手通过 `agent.followup()` 排进下一轮，status/list 直接回答不花模型调用
+- 配置新增 `registerCommand`
+- 裸标记接入改为「别猜」：进行中只有一份才直接用，多于一份列候选先问；文档与技能里写明并行任务一律用短码，裸标记只做同任务快速恢复
+- 提醒新增 `minTokens`（默认 `0`）：已用量低于此值一条都不提醒，用来压掉小会话噪音；只减少提醒，不改动 60%/80% 两条比例线
