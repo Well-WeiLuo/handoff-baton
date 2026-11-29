@@ -66,12 +66,15 @@ ASCII 写法 `<<baton>>`、`[[baton]]` 等价，用于避免编辑器吞掉特�
 
 ## 索引维护
 
-`handoff/INDEX.md` 每行一次交接：`- [标题](路径) — 状态 · 2026-11-29T09:50`。
+全机只有一份索引，默认 `$DSH_HOME/baton/INDEX.md`，位置记在 `location.json`、镜像到 AGENTS.md 的 `baton:catalog` 规则块。每行一次交接：`- [标题](路径) — 状态 · 2026-11-29T09:50 · 工作区 · #名称`；路径可以是裸文件名（同目录）、相对路径（相对索引目录）或绝对路径（项目里）。
+
+- 名称（可选，≤ 24 字）是用户自定义副标题：`/baton 钩锁` 直接给名称，列表里排在标题前，`/baton pick 钩锁` 可按名称接手；重名或没名称时退回按标题/路径处理
 
 - 三态：进行中 → 已接手 → 已关闭；「在用」包含前两者，按更新时间排序，而非创建时间
 - 接手方读取文档后将对应行改为「已接手」，任务结束时改为「已关闭」；`baton touch <文件> --status ...` 可直接完成
-- `baton resolve` 判断裸标记应接手哪一份：唯一目标 / 多份列出候选（退出码 2）/ 无可用条目
-- `baton list --open` 仅显示在用条目；`baton prune` 处理「已关闭且超过 N 天」的条目，默认只报告，`--apply` 后移入 `handoff/archive/`，不删除
+- `baton resolve` 判断裸标记应接手哪一份：唯一目标 / 多份列出候选（退出码 2）/ 无可用条目或路由失效（退出码 1）
+- `baton list --open` 仅显示在用条目并标出文件缺失；`baton prune` 处理「已关闭且超过 N 天」的条目，默认只报告，`--apply` 只搬索引目录内的文档，项目里的文件只摘行、不删除
+- `baton doctor` 体检目录、索引、每条路由、AGENTS.md 规则块；`baton scan` 找没登记的文档，`baton adopt` 登记
 - `baton status` 执行体检：在用与已关闭计数、超过 7 天未更新的条目、是否应归档已关闭条目；`/baton status` 同样输出这些提示
 
 体检为纯数据计算，脚本执行后直接给出结果，不产生模型调用。
@@ -102,7 +105,8 @@ ASCII 写法 `<<baton>>`、`[[baton]]` 等价，用于避免编辑器吞掉特�
 | --- | --- | --- |
 | `registerSkill` | `true` | 是否注册 `baton-handoff` 技能 |
 | `registerTools` | `true` | 是否注册 `baton_check` / `baton_handoff` 工具 |
-| `defaultDir` | `handoff` | 默认交接目录（相对当前工作区） |
+| `catalogDir` | `''` | 索引位置；空表示自动查找（`BATON_ROOT`，其次 `$DSH_HOME/baton`） |
+| `docsDir` | `''` | 文档写在哪；空表示与索引同目录（旧名 `defaultDir` 仍兼容） |
 | `nudge` | `true` | 是否在 60% / 80% / 压缩后提醒一次 |
 | `minTokens` | `0` | 已用量低于此值时不再提醒，用于抑制短会话噪音；仅减少提醒，不改变阈值 |
 | `staleDays` | `7` | 超过多少天未更新视为滞留 |

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0 · 2026-11-29
+
+全局唯一索引。修的是实测事故：索引跟着工作目录各写一份，换个会话就找不到上一份交接。
+
+- 新增交接目录（catalog）概念：全机只有一份索引，查找顺序 `--catalog` > `BATON_ROOT` > `$DSH_HOME/baton/location.json` > 默认 `$DSH_HOME/baton/`；找不到就报「未初始化」，绝不回退到当前目录另建一份
+- 新增 `baton init`：首次使用时选定位置，写 `location.json`；已存在的索引不覆盖
+- 新增 `baton doctor`：体检目录、索引、每条路由是否可达、AGENTS.md 规则块、滞留条目；全本地文件操作，不花 token
+- 新增 `baton snippet`：打印要贴进 AGENTS.md 的规则片段（带 `baton:catalog` 标记）
+- 新增 `baton scan` / `baton adopt`：扫出没登记的交接文档并登记进索引；`scan` 默认只报告，`--adopt` 才写
+- 索引行支持第三列工作区，并支持三种路径：裸文件名（同目录）、相对路径（相对索引目录）、绝对路径（文档在项目里）；`prune` 不再搬动项目里的文件，只摘索引行
+- 新增可选「名称」：用户自定义副标题（≤ 24 字），`/baton 钩锁` 直接给名称，写进头 `name:`、索引行尾 `#钩锁`、标题下的 `> 名称：钩锁`；`baton list` 把名称排在标题前，`/baton pick 钩锁` 可按名称接手，重名时列候选不猜；没名称时一切退回原样
+- `baton init` 不会悄悄改指已存在的目录（要 `--force`），`BATON_ROOT` 生效时只建目录、不写机器级位置记录——避免一次临时操作把全机索引指走
+- `baton resolve` 会核对目标文件是否还在：唯一那条指向的文件缺失时报告用户，不硬找
+- `/baton scan` / `/baton doctor` / `/baton snippet` 直接回答，不再被当成「名称」去写交接（之前 `/baton scan` 会排队写一份叫 scan 的交接）
+- 校验加严：目标为空、或现状与下一步同时为空，判不通过——空壳交接会占住索引还骗过接手方
+- 插件配置改名：`catalogDir` / `docsDir`（旧 `defaultDir` 仍兼容，等同 `docsDir`）
+- `baton drift` 找工作的目录时支持 `--workspace`、`--workspace_root` 头字段、文档上级目录、当前目录多级回退，并说明用了哪一个
+- 技能与协议文档改写：删掉「在项目里建 handoff/INDEX.md」这条老规矩
+- 测试 76 项（新增 catalog 10 项，改 1 项）
+
 ## 0.4.1 · 2026-11-29
 
 仓库迁移。

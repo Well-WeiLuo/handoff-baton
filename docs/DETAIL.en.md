@@ -66,12 +66,15 @@ Inside DSH, slash commands avoid the marker entirely:
 
 ## Index maintenance
 
-Each line in `handoff/INDEX.md` is one handoff: `- [Title](path) — 进行中 · 2026-11-29T09:50`.
+There is exactly one index per machine, default `$DSH_HOME/baton/INDEX.md`. Its location lives in `location.json` and is mirrored in the `baton:catalog` block of `AGENTS.md`. Each line is one handoff: `- [Title](path) — 进行中 · 2026-11-29T09:50 · workspace · #name`; the path may be a bare filename (next to the index), relative to the index directory, or absolute (inside a project).
+
+- The name (optional, ≤ 24 characters) is a user-defined subtitle: `/baton 钩锁` sets it, lists show it before the title, and `/baton pick 钩锁` picks by it; duplicates or a missing name fall back to title/path handling
 
 - States: 进行中 (open) → 已接手 (picked up) → 已关闭 (closed). "Live" means the first two, ordered by update time rather than creation time.
 - The receiving session flips the line to 已接手 after reading; the task ends with 已关闭. `baton touch <file> --status ...` does either.
-- `baton resolve` decides a bare marker: one target / several candidates (exit 2) / none.
-- `baton list --open` shows live entries only. `baton prune` handles entries closed for more than N days — it reports first and moves them to `handoff/archive/` only with `--apply`.
+- `baton resolve` decides a bare marker: one target / several candidates (exit 2) / none or a dead route (exit 1).
+- `baton list --open` shows live entries and flags missing files. `baton prune` handles entries closed for more than N days — it reports first, and with `--apply` only moves documents inside the catalog, leaving project files alone.
+- `baton doctor` checks the catalog, the index, every route, and the AGENTS.md rule block. `baton scan` finds unregistered documents; `baton adopt` registers them.
 - `baton status` reports live and closed counts, entries untouched for over 7 days, and whether closed entries are worth archiving. `/baton status` includes the same hints.
 
 The health check is pure data work: the script computes the result, and no model call is involved.
@@ -102,7 +105,8 @@ With the plugin installed, the host nudges once each at 60%, at 80%, and after a
 | --- | --- | --- |
 | `registerSkill` | `true` | Register the `baton-handoff` skill |
 | `registerTools` | `true` | Register `baton_check` / `baton_handoff` |
-| `defaultDir` | `handoff` | Handoff directory, relative to the workspace |
+| `catalogDir` | `''` | Index location; empty means auto-detect (`BATON_ROOT`, then `$DSH_HOME/baton`) |
+| `docsDir` | `''` | Where documents are written; empty means next to the index (legacy `defaultDir` still accepted) |
 | `nudge` | `true` | Pressure reminders at 60% / 80% / after compaction |
 | `minTokens` | `0` | Stay quiet below this usage, to suppress short-session noise; thresholds are unchanged |
 | `staleDays` | `7` | Days without an update before an entry counts as stuck |

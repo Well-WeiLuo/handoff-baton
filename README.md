@@ -43,7 +43,7 @@ In the new session, make this the first message:
 ⟦baton⟧ handoff/2026-11-29-0045-x.md
 ```
 
-A bare `⟦baton⟧` continues from the open entry in `handoff/INDEX.md`, but only when exactly one entry is open. With several open, it lists the candidates and asks instead of guessing: picking the wrong task in a zero-context session is silent and expensive.
+A bare `⟦baton⟧` continues from the single live entry in the global index, but only when exactly one entry is live. With several live, it lists the candidates and asks instead of guessing: picking the wrong task in a zero-context session is silent and expensive. If the one live entry points at a file that no longer exists, it reports that instead of hunting for a substitute.
 
 Only the first non-empty line counts. Anything without the marker is ordinary chat, so the skill cannot misfire. ASCII fallbacks: `<<baton>>`, `[[baton]]`.
 
@@ -60,27 +60,35 @@ For another model, or a host without the skill installed, use the long form:
 | Command | Effect |
 | --- | --- |
 | `/baton` | Write a handoff. Asks for confirmation before anything is written. |
-| `/baton <title>` | Same, with a title. |
-| `/baton pick [path]` | Continue from a handoff. Without a path it resolves the index first. |
+| `/baton <名称>` | Same, with a name: an optional short label (≤ 24 chars) shown first in lists. |
+| `/baton pick [path or 名称]` | Continue from a handoff. Without an argument it resolves the index; a name that matches several entries lists them and asks. |
+| `/baton scan [dir]` | Find unregistered handoff documents (report only, writes nothing). |
+| `/baton doctor` | Check the catalog, the index, every route, and the AGENTS.md rule block. |
+| `/baton snippet` | Print the AGENTS.md rule block. |
 | `/baton status` | Context usage plus an index summary. |
 | `/baton list` | List existing handoffs. |
 | `/baton help` | Usage. |
 
 `/baton` and `/baton pick` only queue a sentence for the next turn; the model still writes the document. `status` and `list` answer immediately and cost no model call.
 
-## Index lifecycle
+## One index per machine
 
-`handoff/INDEX.md` holds one line per handoff:
+The index is a single file — default `$DSH_HOME/baton/INDEX.md`. Its location is recorded in `$DSH_HOME/baton/location.json` and mirrored in the `baton:catalog` block of your `AGENTS.md` (`baton snippet` prints it). Lookup order: `--catalog` → `BATON_ROOT` → `location.json` → the default. When none exists, commands say so instead of creating a second index next to your code. That was the failure mode: one index per working directory, invisible from the next session.
+
+Documents may live anywhere. The row records where:
 
 ```
-- [Audio pipeline](20261129-0939-audio.md) — 进行中 · 2026-11-29T09:39
+- [Audio pipeline](projects/audio/20261129-0939-audio.md) — 进行中 · 2026-11-29T09:39 · audio · #转录
 ```
 
+- The trailing `· #名称` is the optional name: a user-defined subtitle (≤ 24 characters, no `·`, `[`, `]`, `#`, `|` or line breaks) that `baton list` shows before the title, so you recognise the handoff at a glance. No name means lists fall back to the title. Names may repeat; `pick` disambiguates by asking.
+- A bare filename means "next to the index"; a relative path is relative to the index directory; an absolute path points into a project. Moving a project keeps the document — only the row needs fixing, and a row whose file is gone is reported, never guessed around.
 - States: 进行中 (open) → 已接手 (picked up) → 已关闭 (closed). "Live" means open or picked up, and ordering uses the update time, not the creation time.
 - The receiving session flips a line to 已接手 after reading; the sender flips it to 已关闭 when the task ends. `baton touch <file> --status ...` does it in one command.
-- `baton resolve` decides what a bare marker means: one target (exit 0), several candidates (exit 2), none (exit 1).
-- `baton sync [--fix]` reconciles the directory with the index: unregistered files, entries pointing at deleted files, mismatched titles.
-- `baton status` reports stuck entries (not updated for 7 days) and closed entries worth archiving. `baton prune` moves them to `handoff/archive/`; it reports by default and never deletes.
+- `baton resolve` decides what a bare marker means: one live target (exit 0), several candidates (exit 2), none or a dead route (exit 1).
+- `baton doctor` checks the catalog, the index, whether every row still resolves, and whether the `AGENTS.md` rule block is present — filesystem only, no model tokens.
+- `baton scan` finds `baton:v1` documents that were never registered (e.g. a project copied to a new machine); `baton adopt` registers them. `baton sync [--fix]` reconciles documents that sit next to the index.
+- `baton prune` only moves documents that live inside the catalog into `archive/`; documents in projects just lose their row. It reports by default and never deletes.
 
 ## Drift check
 
@@ -91,22 +99,26 @@ The check is filesystem and git only — no model call, no rewriting, no verdict
 ## CLI
 
 ```sh
+node bin/baton.mjs init [--dir <location>] [--force]         # first run: pick where the index lives
+node bin/baton.mjs doctor [--json]                 # catalog / index / routes / AGENTS.md block
+node bin/baton.mjs snippet                         # the AGENTS.md rule block to paste
 node bin/baton.mjs check --tokens 300000 --window 800000
-node bin/baton.mjs write --json payload.json [--dry-run] [--quiet]
-node bin/baton.mjs update handoff/2026-11-29-0045-x.md --json payload.json
-node bin/baton.mjs verify handoff/2026-11-29-0045-x.md [--strict]
-node bin/baton.mjs code handoff/2026-11-29-0045-x.md [--long]
-node bin/baton.mjs entry "⟦baton⟧ handoff/x.md"
-node bin/baton.mjs archive handoff/x.md
+node bin/baton.mjs write --json payload.json [--dir <doc dir>] [--catalog <index dir>] [--dry-run] [--quiet]
+node bin/baton.mjs new --title "标题"
+node bin/baton.mjs adopt <file...>                 # register an existing baton:v1 document
+node bin/baton.mjs scan [--roots a;b] [--adopt]    # find unregistered documents
+node bin/baton.mjs update 2026-11-29-0045-x.md --json payload.json
+node bin/baton.mjs verify 2026-11-29-0045-x.md [--strict]
+node bin/baton.mjs code 2026-11-29-0045-x.md [--long]
+node bin/baton.mjs entry "⟦baton⟧ x.md"
+node bin/baton.mjs archive x.md [--status 进行中]
 node bin/baton.mjs list [--open]
 node bin/baton.mjs status [--stale-days 7] [--closed-days 30] [--max-closed 20]
-node bin/baton.mjs drift handoff/2026-11-29-0045-x.md [--force]
+node bin/baton.mjs drift 2026-11-29-0045-x.md [--workspace <dir>] [--force]
 node bin/baton.mjs resolve [--json]
-node bin/baton.mjs touch handoff/x.md [--status 进行中|已接手|已关闭]
+node bin/baton.mjs touch <file|path> [--status 进行中|已接手|已关闭]
 node bin/baton.mjs sync [--fix]
 node bin/baton.mjs prune [--older-than 30] [--apply]
-node bin/baton.mjs new --title "标题"
-node bin/baton.mjs init [--dir handoff]
 ```
 
 ## Configuration
@@ -116,7 +128,9 @@ node bin/baton.mjs init [--dir handoff]
 | `registerSkill` | `true` | Register the `baton-handoff` skill |
 | `registerTools` | `true` | Register `baton_check` / `baton_handoff` |
 | `registerCommand` | `true` | Register `/baton` |
-| `defaultDir` | `handoff` | Handoff directory, relative to the workspace |
+| `catalogDir` | `''` | Index location; empty means auto-detect (`BATON_ROOT`, then `$DSH_HOME/baton`) |
+| `docsDir` | `''` | Where documents are written; empty means next to the index |
+| `defaultDir` | — | Deprecated alias for `docsDir` |
 | `nudge` | `true` | Pressure reminders |
 | `minTokens` | `0` | Stay quiet below this usage; reduces noise, never changes the thresholds |
 | `warnRatio` | `0.6` | Halfway warning |

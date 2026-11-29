@@ -6,8 +6,11 @@ import { join } from 'node:path'
 
 import {
   SECTIONS,
+  entryLabel,
   makeCodes,
   makeId,
+  nameProblem,
+  normalizeName,
   parseEntryMarker,
   parseHeader,
   renderDocument,
@@ -82,14 +85,59 @@ test('更新时保留 id/created 并写入 updated', () => {
   assert.equal(verifyDocument(text).ok, true)
 })
 
-test('占位章节只告警，不拦；8KB 以上也告警', () => {
+test('空壳交接被判不通过；个别空节只告警', () => {
   const skeleton = verifyDocument(renderDocument({ title: '占位' }))
-  assert.equal(skeleton.ok, true)
-  assert.ok(skeleton.warnings.some((w) => w.includes('placeholder')))
+  assert.equal(skeleton.ok, false)
+  assert.ok(skeleton.problems.some((p) => p.includes('goal is empty')))
+  assert.ok(skeleton.problems.some((p) => p.includes('status and next')))
+
+  const minimal = renderDocument({ title: '最小', goal: '把 A 做完', next: ['跑测试'] })
+  const checked = verifyDocument(minimal)
+  assert.equal(checked.ok, true, checked.problems.join('; '))
+  assert.ok(checked.warnings.some((w) => w.includes('key files is empty')))
 
   const fat = renderDocument({ ...base, status: Array.from({ length: 6 }, () => 'x'.repeat(1500)) })
   assert.equal(verifyDocument(fat).ok, true)
   assert.ok(verifyDocument(fat).warnings.some((w) => w.includes('8KB')))
+})
+
+test('名称：写进头与副标题，空名称不写', () => {
+  const named = renderDocument({ ...base, name: '钩锁' })
+  assert.equal(parseHeader(named).name, '钩锁')
+  assert.match(named, /^> 名称：钩锁$/mu)
+  assert.equal(verifyDocument(named).ok, true)
+
+  const plain = renderDocument(base)
+  assert.equal(parseHeader(plain).name, undefined)
+  assert.ok(!plain.includes('名称：'))
+  assert.equal(verifyDocument(plain).ok, true)
+})
+
+test('名称规范：去破坏字符、合并空白、截到 24 字', () => {
+  assert.equal(normalizeName('  钩锁  '), '钩锁')
+  assert.equal(normalizeName('钩锁 · 二段 [v2] #1'), '钩锁 二段 v2 1')
+  assert.equal(normalizeName('  a\n\nb  '), 'a b')
+  assert.equal(normalizeName(''), '')
+  assert.equal(normalizeName(undefined), '')
+  assert.equal([...normalizeName('长'.repeat(40))].length, 24)
+  assert.equal(nameProblem('钩锁'), null)
+  assert.match(String(nameProblem('长'.repeat(40))), /longer than 24/u)
+  assert.match(String(nameProblem('a·b')), /break the index row/u)
+})
+
+test('列表称呼：有名称时名称在前，没有就退回标题', () => {
+  assert.equal(entryLabel({ name: '钩锁', title: '时之跃钩锁实现' }), '钩锁 — 时之跃钩锁实现')
+  assert.equal(entryLabel({ name: '', title: '时之跃钩锁实现' }), '时之跃钩锁实现')
+  assert.equal(entryLabel({ name: '钩锁', title: '钩锁' }), '钩锁')
+  assert.equal(entryLabel({ name: '钩锁' }), '钩锁')
+  assert.equal(entryLabel({}), '')
+})
+
+test('手写的超长名称只告警，不拦（写入路径会先截断）', () => {
+  const text = renderDocument(base).replace(/^(created: .*)$/mu, `$1\nname: ${'长'.repeat(30)}`)
+  const checked = verifyDocument(text)
+  assert.equal(checked.ok, true)
+  assert.ok(checked.warnings.some((w) => w.includes('longer than 24')), JSON.stringify(checked.warnings))
 })
 
 test('接棒口令带标记与路径', () => {

@@ -9,14 +9,13 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 
 import {
-  DEFAULT_DIR,
   DEFAULT_WINDOW,
   ENTRY_MARKER,
   HANDOFF_RATIO,
@@ -24,9 +23,19 @@ import {
   parseIndex,
   renderDocument,
   resolveIndex,
+  entryLabel,
   verifyDocument,
   writeHandoff,
 } from './lib/protocol.js'
+import { normalizeKey, resolveRowPath, samePath } from './lib/paths.js'
+import {
+  agentsSnippet,
+  bootstrapDir,
+  diagnoseCatalog,
+  registeredPaths,
+  resolveCatalog,
+  scanHandoffs,
+} from './lib/catalog.js'
 import {
   DEFAULT_HANDOFF_RATIO,
   DEFAULT_WARN_RATIO,
@@ -70,7 +79,11 @@ export const inject = ['tools', 'skills']
 export const Config = Schema.object({
   registerSkill: Schema.boolean().default(true),
   registerTools: Schema.boolean().default(true),
-  defaultDir: Schema.string().default(DEFAULT_DIR),
+  // 目录位置（空 = 自动查找 $DSH_HOME/baton）+ 文档存放目录（空 = 与索引同目录）
+  catalogDir: Schema.string().default(''),
+  docsDir: Schema.string().default(''),
+  // 兼容旧配置名，等同 docsDir；新配置不要再写这一项
+  defaultDir: Schema.string(),
   nudge: Schema.boolean().default(true),
   minTokens: Schema.number().default(0),
   staleDays: Schema.number().default(DEFAULT_STALE_DAYS),
@@ -80,6 +93,18 @@ export const Config = Schema.object({
   warnRatio: Schema.number().default(DEFAULT_WARN_RATIO),
   handoffRatio: Schema.number().default(DEFAULT_HANDOFF_RATIO),
 })
+
+/** 配置里的目录：绝对路径照用，相对路径按工作区解析。 */
+function configPath(value, workspace) {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (raw === '') return undefined
+  return isAbsolute(raw) || /^[A-Za-z]:[\\/]/u.test(raw) ? raw : resolve(workspace, raw)
+}
+
+/** 文档目录：docsDir > 旧 defaultDir > 索引目录。 */
+function docsDirFor(config, workspace, catalogRoot) {
+  return configPath(config.docsDir, workspace) ?? configPath(config.defaultDir, workspace) ?? catalogRoot
+}
 
 function readSkillDefinition(path) {
   const match = readFileSync(path, 'utf8').match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n([\s\S]*)$/u)
@@ -208,38 +233,35 @@ async function installCommands(ctx, config) {
     return false
   }
 
-  const handoffDir = (agent) => {
+  const workspaceOf = (agent) => {
     const cwd = agent?.session?.header?.cwd
-    return resolve(typeof cwd === 'string' && cwd.trim() !== '' ? cwd : process.cwd(), config.defaultDir)
+    return resolve(typeof cwd === 'string' && cwd.trim() !== '' ? cwd : process.cwd())
   }
 
-  const listDocs = (agent) => {
-    const dir = handoffDir(agent)
-    let files = []
+  const catalogOf = (agent) => resolveCatalog({ catalog: configPath(config.catalogDir, workspaceOf(agent)) })
+
+  const entriesOf = (agent) => {
+    const info = catalogOf(agent)
+    if (!info.initialized) return []
     try {
-      files = readdirSync(dir)
-        .filter((name) => /\.md$/iu.test(name) && name !== 'INDEX.md')
-        .sort()
-        .reverse()
+      return parseIndex(readFileSync(info.indexPath, 'utf8'))
     } catch {
       return []
     }
-    const indexPath = join(dir, 'INDEX.md')
-    let entries = []
-    try {
-      entries = existsSync(indexPath) ? parseIndex(readFileSync(indexPath, 'utf8')) : []
-    } catch {
-      entries = []
-    }
-    const byPath = new Map(entries.map((entry) => [entry.path, entry]))
-    return files.map((name) => {
-      const entry = byPath.get(name)
-      return entry ? `${name} — ${entry.status} · ${entry.updated}` : name
+  }
+
+  const listDocs = (agent) => {
+    const info = catalogOf(agent)
+    return entriesOf(agent).map((entry) => {
+      const abs = resolveRowPath(info.root, entry.path)
+      const missing = abs === null || !existsSync(abs) ? '（文件缺失）' : ''
+      const workspace = entry.workspace === '' ? '' : ` · ${entry.workspace}`
+      return `${entryLabel(entry)} — ${entry.status} · ${entry.updated}${workspace} — ${entry.path}${missing}`
     })
   }
 
-  const driftHint = (entries, path) => {
-    const entry = entries.find((item) => item.path === path)
+  const driftHint = (entries, absPath, root) => {
+    const entry = entries.find((item) => samePath(resolveRowPath(root, item.path), absPath))
     const stamp = Date.parse(String(entry?.updated ?? ''))
     if (!Number.isFinite(stamp)) return ''
     const hours = (Date.now() - stamp) / 3600000
@@ -256,8 +278,12 @@ async function installCommands(ctx, config) {
           kind: 'success',
           text: [
             COMMAND_USAGE,
-            '- 空参数或 now [标题]：编写交接',
-            '- pick [路径]：接手；未给路径时先查询索引，多份将列出候选',
+            '- 空参数或 now [名称]：编写交接',
+            '- pick [路径或名称]：接手；未给时先查询索引，多份将列出候选',
+            '- 名称：/baton 钩锁 给交接起个短名（≤ 24 字），列表里排第一',
+            '- scan [目录]：扫描未登记的交接文档（默认扫当前目录与已登记文档所在目录）',
+            '- doctor：体检目录、索引、路由与 AGENTS.md 规则块',
+            '- snippet：打印要贴进 AGENTS.md 的规则块',
             '- status：查看上下文用量与索引概况',
             '- list：列出已有交接',
           ].join('\n'),
@@ -269,18 +295,28 @@ async function installCommands(ctx, config) {
         const ratio = Number.isFinite(pct) ? pct / 100 : 0
         const tier = ratio >= config.handoffRatio ? 'handoff' : ratio >= config.warnRatio ? 'warn' : 'ok'
         const lines = [statusText({ tier, pct, tokens: state.tokens, window: state.window })]
-        const dir = handoffDir(invocation?.agent)
-        const indexPath = join(dir, 'INDEX.md')
+        const info = catalogOf(invocation?.agent)
+        if (!info.initialized) {
+          lines.push(`还没有交接目录：先运行 baton init 选择位置（默认 ${join(bootstrapDir(), 'INDEX.md')}）`)
+          return { kind: 'success', text: lines.join('\n') }
+        }
         try {
-          if (existsSync(indexPath)) {
-            const report = inspectIndex(parseIndex(readFileSync(indexPath, 'utf8')), {
-              staleDays: config.staleDays,
-              closedDays: config.closedDays,
-              maxClosed: config.maxClosed,
-            })
-            lines.push(`索引：${report.summary}`)
-            for (const hint of report.hints) lines.push(`· ${hint}`)
+          const entries = entriesOf(invocation?.agent)
+          const report = inspectIndex(entries, {
+            staleDays: config.staleDays,
+            closedDays: config.closedDays,
+            maxClosed: config.maxClosed,
+          })
+          lines.push(`目录：${info.root}`)
+          lines.push(`索引：${report.summary}`)
+          const missing = entries.filter((entry) => {
+            const abs = resolveRowPath(info.root, entry.path)
+            return abs === null || !existsSync(abs)
+          })
+          if (missing.length > 0) {
+            lines.push(`· ${missing.length} 条索引指向的文件不存在：${missing.slice(0, 3).map((e) => e.path).join('、')}（报告用户，不要自己找替代）`)
           }
+          for (const hint of report.hints) lines.push(`· ${hint}`)
         } catch {
           // 索引读不动就只报压力，不影响指令
         }
@@ -289,40 +325,112 @@ async function installCommands(ctx, config) {
       if (parsed.action === 'list') {
         return { kind: 'success', text: listText(listDocs(invocation?.agent)) }
       }
+      if (parsed.action === 'snippet') {
+        const info = catalogOf(invocation?.agent)
+        const target = info.initialized ? info.indexPath : join(bootstrapDir(), 'INDEX.md')
+        return { kind: 'success', text: `把下面这段贴进 AGENTS.md（用户级），别的会话才找得到这里：\n\n${agentsSnippet(target)}` }
+      }
+      if (parsed.action === 'doctor') {
+        const info = catalogOf(invocation?.agent)
+        const report = diagnoseCatalog(info, { staleDays: config.staleDays })
+        const lines = report.checks.map((check) => `${check.level === 'ok' ? '✓' : check.level === 'warn' ? '!' : '✗'} ${check.message}`)
+        return { kind: report.ok ? 'success' : 'error', text: lines.join('\n') }
+      }
+      if (parsed.action === 'scan') {
+        const info = catalogOf(invocation?.agent)
+        if (!info.initialized) {
+          return { kind: 'error', text: `还没有交接目录（找不到 ${join(bootstrapDir(), 'INDEX.md')}）。先运行 baton init 选择位置。` }
+        }
+        const roots = [workspaceOf(invocation?.agent)]
+        for (const extra of String(parsed.roots ?? '').split(/[;；]/u)) {
+          if (extra.trim() !== '') roots.push(extra.trim())
+        }
+        for (const entry of entriesOf(invocation?.agent)) {
+          const abs = resolveRowPath(info.root, entry.path)
+          if (abs !== null && existsSync(abs)) roots.push(dirname(abs))
+        }
+        const found = scanHandoffs(roots, {})
+        const registered = registeredPaths(info)
+        const unregistered = found.filter((doc) => !registered.has(normalizeKey(doc.path)))
+        if (unregistered.length === 0) {
+          return { kind: 'success', text: `扫描 ${roots.length} 个根目录，找到 ${found.length} 份交接文档，都已登记。` }
+        }
+        const lines = unregistered.map((doc) => `  ${doc.path}${doc.name === '' ? '' : ` — #${doc.name}`} — ${doc.title}`)
+        return {
+          kind: 'success',
+          text: [
+            `扫描 ${roots.length} 个根目录，找到 ${found.length} 份交接文档，其中 ${unregistered.length} 份没登记：`,
+            ...lines,
+            '要登记：baton scan --adopt（CLI），或 baton adopt <文件>。',
+          ].join('\n'),
+        }
+      }
       if (parsed.action === 'pick') {
-        const dir = handoffDir(invocation?.agent)
-        const indexPath = join(dir, 'INDEX.md')
-        const entries = existsSync(indexPath) ? parseIndex(readFileSync(indexPath, 'utf8')) : []
-        if (typeof parsed.path === 'string' && parsed.path !== '') {
-          if (!existsSync(join(dir, basename(parsed.path)))) {
-            return { kind: 'error', text: `未找到 ${parsed.path}。已有交接：\n${listText(listDocs(invocation?.agent))}` }
+        const info = catalogOf(invocation?.agent)
+        if (!info.initialized) {
+          return {
+            kind: 'error',
+            text: `还没有交接目录（找不到 ${join(bootstrapDir(), 'INDEX.md')}）。先运行 baton init 选择位置，或直接给我一个带路径的接棒口令。`,
           }
-          const text = pickPrompt(parsed.path, ENTRY_MARKER) + driftHint(entries, basename(parsed.path))
+        }
+        const entries = entriesOf(invocation?.agent)
+        const targetPath = (entry) => resolveRowPath(info.root, entry.path)
+        if (typeof parsed.path === 'string' && parsed.path !== '') {
+          const abs = resolveRowPath(info.root, parsed.path) ?? resolve(parsed.path)
+          if (!existsSync(abs)) {
+            // 路径不存在时按「名称」再找一次：/baton pick 钩锁
+            const wanted = parsed.path.trim().toLowerCase()
+            const byName = entries.filter((entry) => entry.name !== '' && entry.name.toLowerCase() === wanted)
+            if (byName.length === 1) {
+              const target = byName[0]
+              const targetAbs = resolveRowPath(info.root, target.path)
+              if (targetAbs !== null && existsSync(targetAbs)) {
+                const text = pickPrompt(targetAbs, ENTRY_MARKER) + driftHint(entries, targetAbs, info.root)
+                if (!enqueue(invocation?.agent, text)) {
+                  return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
+                }
+                return { kind: 'success', text: `已排入队列：接手「${target.name}」（${targetAbs}）。` }
+              }
+            }
+            if (byName.length > 1) {
+              const lines = byName.map((entry, index) => `  ${index + 1}. ${entryLabel(entry)} — ${entry.status} · ${entry.updated} — ${resolveRowPath(info.root, entry.path)}`)
+              return { kind: 'error', text: `名称「${parsed.path.trim()}」命中 ${byName.length} 份，无法代为选择：\n${lines.join('\n')}` }
+            }
+            return { kind: 'error', text: `未找到 ${parsed.path}（也没有这个名称）。已有交接：\n${listText(listDocs(invocation?.agent))}` }
+          }
+          const text = pickPrompt(abs, ENTRY_MARKER) + driftHint(entries, abs, info.root)
           if (!enqueue(invocation?.agent, text)) {
             return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
           }
-          return { kind: 'success', text: `已排入队列：接手 ${parsed.path}。` }
+          return { kind: 'success', text: `已排入队列：接手 ${abs}。` }
         }
         const resolved = resolveIndex(entries)
         if (resolved.kind === 'unique') {
           const { target } = resolved
-          const text = pickPrompt(target.path, ENTRY_MARKER) + driftHint(entries, target.path)
+          const abs = targetPath(target)
+          if (abs === null || !existsSync(abs)) {
+            return {
+              kind: 'error',
+              text: `唯一的在用交接指向的文件不存在：${target.path}\n按规矩这一条要报告给你，不自己找替代。运行 baton doctor 看全貌。`,
+            }
+          }
+          const text = pickPrompt(abs, ENTRY_MARKER) + driftHint(entries, abs, info.root)
           if (!enqueue(invocation?.agent, text)) {
             return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
           }
-          return { kind: 'success', text: `已排入队列：接手 ${target.path}（${target.title} · ${target.status}）。` }
+          return { kind: 'success', text: `已排入队列：接手 ${abs}（${target.title} · ${target.status}）。` }
         }
         if (resolved.kind === 'ambiguous') {
           const lines = resolved.candidates
-            .map((entry, index) => `  ${index + 1}. ${entry.path} — ${entry.title} · ${entry.status} · ${entry.updated}`)
+            .map((entry, index) => `  ${index + 1}. ${entryLabel(entry)} — ${entry.status} · ${entry.updated} — ${targetPath(entry) ?? entry.path}`)
           return {
             kind: 'error',
-            text: `存在 ${resolved.candidates.length} 份进行中的交接，请先选定一份后执行 /baton pick <路径>：\n${lines.join('\n')}`,
+            text: `存在 ${resolved.candidates.length} 份进行中的交接，请先选定一份后执行 /baton pick <名称>：\n${lines.join('\n')}`,
           }
         }
         return { kind: 'error', text: `当前没有进行中的交接。已有交接：\n${listText(listDocs(invocation?.agent))}` }
       }
-      const text = writePrompt(parsed.title)
+      const text = writePrompt(parsed.name)
       if (!enqueue(invocation?.agent, text)) {
         return { kind: 'error', text: `无法将请求排入对话（宿主模块不可用）。可手动发送以下内容：\n${text}` }
       }
@@ -339,7 +447,7 @@ async function installCommands(ctx, config) {
     definitionId: 'dsh-handoff-baton',
     name: COMMAND_NAME,
     description: '交接棒：编写交接文档，或接手已有交接',
-    input: { hint: 'now | pick [路径] | status | list' },
+    input: { hint: 'now | pick [路径或名称] | status | list' },
     handler,
   })
   if (typeof ctx.effect === 'function') ctx.effect(() => dispose)
@@ -396,6 +504,7 @@ function createTools(config) {
         '按 baton:v1 协议编写交接文档（七个章节），归档至索引，并返回带 ⟦baton⟧ 标记的接棒口令（裸标记 / 短码 / 长码）。应在用户确认交接后调用。',
       parameters: {
         title: { type: 'string', required: true, description: '交接标题，用于文件名与文档标题' },
+        name: { type: 'string', description: '交接名称（用户自定义副标题，≤24 字，可留空）；列表里显示在标题前面，/baton pick 可按名称指定' },
         goal: { type: 'string', description: '目标，一句话' },
         status: { type: 'array', items: { type: 'string' }, description: '现状，每行一条' },
         files: { type: 'array', items: { type: 'string' }, description: '关键文件：路径 — 作用 — 当前状态' },
@@ -403,7 +512,8 @@ function createTools(config) {
         next: { type: 'array', items: { type: 'string' }, description: '后续步骤，按顺序，3–5 条' },
         constraints: { type: 'array', items: { type: 'string' }, description: '约束与硬性规则' },
         evidence: { type: 'array', items: { type: 'string' }, description: '证据：执行的命令、测试结果' },
-        dir: { type: 'string', description: `交接目录；默认 ${DEFAULT_DIR}` },
+        dir: { type: 'string', description: '文档存放目录；默认与全局索引同目录（填项目里的相对路径即可分散放置）' },
+        catalog: { type: 'string', description: '交接目录（索引位置）；默认自动查找 $DSH_HOME/baton' },
         archive: { type: 'boolean', description: '是否写入索引；默认 true' },
         dryRun: { type: 'boolean', description: '仅生成预览，不写盘；供用户确认后再落盘' },
       },
@@ -414,6 +524,7 @@ function createTools(config) {
           properties: {
             file: { type: 'string' },
             dir: { type: 'string' },
+            catalog: { type: 'string' },
             indexPath: { type: 'string' },
             short: { type: 'string' },
             bare: { type: 'string' },
@@ -429,9 +540,14 @@ function createTools(config) {
       isConcurrencySafe: () => false,
       async execute(args, exec) {
         const workspace = sessionWorkspace(exec)
-        const dir = resolve(workspace, typeof args.dir === 'string' && args.dir.trim() !== '' ? args.dir : config.defaultDir)
+        const info = resolveCatalog({ catalog: configPath(args.catalog ?? config.catalogDir, workspace) })
+        if (!info.initialized) {
+          throw new Error(`还没有交接目录：先运行 baton init 选择位置（默认 ${join(bootstrapDir(), 'INDEX.md')}），或设置 BATON_ROOT`)
+        }
+        const dir = configPath(args.dir, workspace) ?? docsDirFor(config, workspace, info.root)
         const document = {
           title: args.title,
+          name: args.name ?? '',
           goal: args.goal ?? '',
           status: args.status ?? [],
           files: args.files ?? [],
@@ -452,26 +568,26 @@ function createTools(config) {
         }
         const result = await writeHandoff(document, {
           dir,
+          catalog: info.root,
           archive: args.archive !== false,
+          workspace,
           cwd: workspace,
         })
         let hints = []
         try {
-          const indexPath = join(dir, 'INDEX.md')
-          if (existsSync(indexPath)) {
-            const report = inspectIndex(parseIndex(readFileSync(indexPath, 'utf8')), {
-              staleDays: config.staleDays,
-              closedDays: config.closedDays,
-              maxClosed: config.maxClosed,
-            })
-            hints = report.hints
-          }
+          const report = inspectIndex(parseIndex(readFileSync(info.indexPath, 'utf8')), {
+            staleDays: config.staleDays,
+            closedDays: config.closedDays,
+            maxClosed: config.maxClosed,
+          })
+          hints = report.hints
         } catch {
           // 体检失败不影响交接本身
         }
         return {
           file: result.file,
           dir: result.dir,
+          catalog: result.catalog,
           indexPath: result.indexPath ?? undefined,
           short: result.short,
           bare: result.bare,

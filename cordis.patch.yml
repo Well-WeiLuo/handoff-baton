@@ -4,7 +4,8 @@
       config:
         registerSkill: true
         registerTools: true
-        defaultDir: handoff
+        catalogDir: ''
+        docsDir: ''
         nudge: true
         minTokens: 0
         staleDays: 7

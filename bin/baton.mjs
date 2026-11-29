@@ -2,23 +2,30 @@
 /**
  * 交接棒 CLI · 零依赖
  *
+ * 全机只有一份索引（catalog）。查找顺序：--catalog > BATON_ROOT > location.json > 默认 $DSH_HOME/baton。
+ * 文档可以放在任何地方，索引行负责记住它在哪。
+ *
  * 用法：
- *   baton check --tokens 300000 [--window 800000] [--json]
- *   baton init [--dir handoff]
- *   baton write --json payload.json [--dir handoff] [--no-archive]
- *   baton new --title "标题" [--dir handoff]
- *   baton verify <file>
- *   baton code <file> [--workspace .]
- *   baton archive <file> [--dir handoff]
- *   baton list [--dir handoff]
+ *   baton init [--dir <位置>]
+ *   baton doctor [--json]
+ *   baton snippet
+ *   baton write --json payload.json [--dir <文档目录>] [--catalog <索引目录>] [--dry-run]
+ *   baton new --title "标题"
+ *   baton adopt <文件...>
+ *   baton scan [--roots a;b] [--adopt]
+ *   baton resolve [--json]
+ *   baton list [--open]
+ *   baton status [--json]
+ *   baton touch <文件|路径> [--status 进行中|已接手|已关闭]
+ *   baton drift <文件> [--workspace <目录>]
+ *   baton verify <文件> / update <文件> / code <文件> / archive <文件> / sync / prune
  */
-import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, resolve, join, basename } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 import {
-  DEFAULT_DIR,
   DEFAULT_WINDOW,
   HANDOFF_RATIO,
   STATUS_CLOSED,
@@ -27,6 +34,7 @@ import {
   STATUSES,
   WARN_RATIO,
   appendIndex,
+  entryLabel,
   localIso,
   makeCodes,
   makeId,
@@ -43,6 +51,17 @@ import {
 } from '../lib/protocol.js'
 import { inspectIndex } from '../lib/maintenance.js'
 import { DEFAULT_STALE_HOURS, ageHours, parseKeyFiles, summarizeDrift } from '../lib/drift.js'
+import { resolveRowPath, toIndexPath } from '../lib/paths.js'
+import {
+  agentsCandidates,
+  agentsSnippet,
+  bootstrapDir,
+  diagnoseCatalog,
+  initCatalog,
+  registeredPaths,
+  resolveCatalog,
+  scanHandoffs,
+} from '../lib/catalog.js'
 
 /** --json 时失败也吐结构化结果，方便脚本消费。 */
 let jsonMode = false
@@ -93,6 +112,27 @@ function readPayload(args) {
   }
 }
 
+/** 解析目录；未初始化时按情况给提示，绝不回退到当前目录。 */
+function catalog(args, options = {}) {
+  const info = resolveCatalog({ catalog: typeof args.catalog === 'string' ? args.catalog : undefined })
+  if (!info.initialized && options.allowUninit !== true) {
+    fail(
+      `还没有交接目录（找不到 INDEX.md）。先运行 baton init 选择位置；默认位置是 ${join(bootstrapDir(), 'INDEX.md')}。`,
+      1,
+    )
+  }
+  return info
+}
+
+function readEntries(info) {
+  if (!info.initialized) return []
+  return parseIndex(readFileSync(info.indexPath, 'utf8'))
+}
+
+function docTitle(text, fallback) {
+  return (text.match(/^# 交接棒 · (.+)$/mu) ?? [])[1]?.trim() ?? fallback
+}
+
 async function cmdCheck(args) {
   const tokens = Number(args.tokens)
   if (!Number.isFinite(tokens) || tokens <= 0) fail('check 需提供 --tokens <正数>')
@@ -126,20 +166,73 @@ async function cmdCheck(args) {
 }
 
 async function cmdInit(args) {
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
-  await mkdir(dir, { recursive: true })
-  const indexPath = join(dir, 'INDEX.md')
-  if (!existsSync(indexPath)) {
-    const { writeFile } = await import('node:fs/promises')
-    await writeFile(indexPath, '# 交接索引\n\n> 每行一次交接。新窗口优先读最新一条。\n', 'utf8')
+  let result
+  try {
+    result = await initCatalog({
+      dir: typeof args.dir === 'string' ? args.dir : undefined,
+      force: args.force === true,
+    })
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error), 1)
+    return
   }
-  process.stdout.write(`交接目录就绪：${dir}\n`)
+  const out = {
+    root: result.root,
+    indexPath: result.indexPath,
+    locationPath: result.locationPath,
+    createdIndex: result.createdIndex,
+    snippet: agentsSnippet(result.indexPath),
+  }
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
+    return
+  }
+  process.stdout.write(`交接目录：${result.root}\n`)
+  process.stdout.write(`索引：${result.indexPath}${result.createdIndex ? '（新建）' : '（已存在，未改动）'}\n`)
+  if (result.locationPath === null) {
+    process.stdout.write('位置记录：未写（BATON_ROOT 生效中，只建目录；要把它固定成全机索引就加 --force）\n')
+  } else {
+    process.stdout.write(`位置记录：${result.locationPath}\n`)
+  }
+  process.stdout.write('\n下一步：把下面这段贴进 AGENTS.md（用户级），别的会话才找得到这里。\n\n')
+  process.stdout.write(`${out.snippet}\n`)
+}
+
+async function cmdSnippet(args) {
+  const info = resolveCatalog({ catalog: typeof args.catalog === 'string' ? args.catalog : undefined })
+  const indexPath = info.indexPath ?? join(bootstrapDir(), 'INDEX.md')
+  const text = agentsSnippet(indexPath)
+  if (args.json) process.stdout.write(`${JSON.stringify({ indexPath, initialized: info.initialized, snippet: text }, null, 2)}\n`)
+  else process.stdout.write(`${text}\n`)
+}
+
+async function cmdDoctor(args) {
+  const info = resolveCatalog({ catalog: typeof args.catalog === 'string' ? args.catalog : undefined })
+  const extraAgents = typeof args.agents === 'string' ? args.agents.split(';').filter(Boolean) : []
+  const report = diagnoseCatalog(info, {
+    staleDays: Number(args['stale-days']) > 0 ? Number(args['stale-days']) : undefined,
+    agents: extraAgents,
+  })
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({ ...report, snippet: report.ok ? undefined : agentsSnippet(info.indexPath ?? join(bootstrapDir(), 'INDEX.md')) }, null, 2)}\n`)
+    process.exitCode = report.ok ? 0 : 1
+    return
+  }
+  for (const check of report.checks) {
+    const mark = check.level === 'ok' ? '✓' : check.level === 'warn' ? '!' : '✗'
+    process.stdout.write(`${mark} ${check.message}\n`)
+  }
+  if (!report.ok) {
+    process.stdout.write(`\n按上面 ✗ 处理；AGENTS.md 片段可用 baton snippet 取。\n`)
+    process.exitCode = 1
+  }
 }
 
 async function cmdWrite(args) {
   const payload = readPayload(args)
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
+  const info = catalog(args)
   const workspace = resolve(typeof args.workspace === 'string' ? args.workspace : process.cwd())
+  const docDir = resolve(typeof args.dir === 'string' ? args.dir : info.root)
   const document = {
     ...payload,
     workspace: payload.workspace ?? workspace,
@@ -160,42 +253,125 @@ async function cmdWrite(args) {
     process.exitCode = check.ok ? 0 : 1
     return
   }
-  const result = await writeHandoff(document, { dir, archive: args['no-archive'] !== true, cwd: workspace })
+  const result = await writeHandoff(document, {
+    dir: docDir,
+    catalog: info.root,
+    archive: args['no-archive'] !== true,
+    workspace,
+    cwd: workspace,
+  })
   if (args.quiet === true) {
     process.stdout.write(`${result.short}\n`)
   } else {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   }
-  try {
-    const indexPath = join(dir, 'INDEX.md')
-    if (existsSync(indexPath)) {
-      const report = inspectIndex(parseIndex(readFileSync(indexPath, 'utf8')))
-      for (const hint of report.hints) process.stderr.write(`注意：${hint}\n`)
-    }
-  } catch {
-    // 体检失败不影响已经写好的交接
-  }
+  for (const hint of inspectIndex(readEntries(info), {}).hints) process.stderr.write(`注意：${hint}\n`)
 }
 
 async function cmdNew(args) {
+  const info = catalog(args)
+  const dir = resolve(typeof args.dir === 'string' ? args.dir : info.root)
+  await mkdir(dir, { recursive: true })
   const payload = {
     title: typeof args.title === 'string' ? args.title : '未命名交接',
+    name: typeof args.name === 'string' ? args.name : '',
     goal: '（待补）',
     status: '（待补）',
     files: '（待补）',
-    blockers: '（无）',
     next: '（待补）',
+    blockers: '（无）',
     constraints: '（无）',
     evidence: '（无）',
   }
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
-  await mkdir(dir, { recursive: true })
   const stamp = new Date()
   const file = join(dir, `${makeId(stamp, payload.title)}.md`)
   const text = renderDocument({ ...payload, workspace: process.cwd(), git: gitHead(process.cwd()) })
-  const { writeFile } = await import('node:fs/promises')
   await writeFile(file, text, 'utf8')
-  process.stdout.write(`${JSON.stringify({ file, ...makeCodes(file) }, null, 2)}\n`)
+  const out = { file, indexPath: null, note: '骨架不登记索引；补齐七节后运行 baton adopt <文件> 登记' }
+  process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
+}
+
+async function cmdAdopt(args) {
+  const info = catalog(args)
+  const files = args._.map((file) => resolve(file))
+  if (files.length === 0) fail('adopt 需要至少一个文件路径')
+  const status = typeof args.status === 'string' ? args.status : STATUS_OPEN
+  if (!STATUSES.includes(status)) fail(`--status 只能是 ${STATUSES.join(' / ')}`)
+  const added = []
+  const rejected = []
+  for (const file of files) {
+    if (!existsSync(file)) {
+      rejected.push({ file, reason: '文件不存在' })
+      continue
+    }
+    const text = readFileSync(file, 'utf8').replace(/^\uFEFF/u, '')
+    if (parseHeader(text) === null) {
+      rejected.push({ file, reason: '没有 baton:v1 头，不是交接文档' })
+      continue
+    }
+    const header = parseHeader(text) ?? {}
+    await appendIndex(info.root, file, {
+      title: docTitle(text, basename(file, '.md')),
+      status,
+      workspace: typeof args.workspace === 'string' && args.workspace.trim() !== '' ? args.workspace.trim() : header.workspace,
+      name: typeof args.name === 'string' ? args.name : header.name,
+    })
+    added.push({ file, path: toIndexPath(info.root, file), status })
+  }
+  if (args.json) process.stdout.write(`${JSON.stringify({ indexPath: info.indexPath, added, rejected }, null, 2)}\n`)
+  else {
+    for (const item of added) process.stdout.write(`已登记：${item.file}（${item.status}）\n`)
+    for (const item of rejected) process.stdout.write(`跳过：${item.file} — ${item.reason}\n`)
+    if (added.length > 0) process.stdout.write(`索引：${info.indexPath}\n`)
+  }
+  process.exitCode = rejected.length > 0 && added.length === 0 ? 1 : 0
+}
+
+async function cmdScan(args) {
+  const info = resolveCatalog({ catalog: typeof args.catalog === 'string' ? args.catalog : undefined })
+  const extraRoots = typeof args.roots === 'string' ? args.roots.split(';').filter((item) => item.trim() !== '') : []
+  const roots = [process.cwd(), ...extraRoots]
+  if (info.initialized) {
+    for (const entry of readEntries(info)) {
+      const abs = resolveRowPath(info.root, entry.path)
+      if (abs !== null && existsSync(abs)) roots.push(dirname(abs))
+    }
+  }
+  const found = scanHandoffs(roots, { maxDepth: args.depth, limit: args.limit })
+  const registered = info.initialized ? registeredPaths(info) : new Set()
+  const unregistered = found.filter((doc) => !registered.has(doc.path.toLowerCase().replace(/\\/gu, '/')))
+  if (args.adopt === true) {
+    if (!info.initialized) fail('还没有交接目录，先 baton init')
+    for (const doc of unregistered) {
+      await appendIndex(info.root, doc.path, {
+        title: doc.title,
+        status: STATUS_OPEN,
+        workspace: doc.workspace,
+      })
+    }
+  }
+  const payload = {
+    root: info.root,
+    scanned: roots,
+    found: found.length,
+    unregistered: unregistered.map((doc) => ({ path: doc.path, title: doc.title, created: doc.created, workspace: doc.workspace })),
+    adopted: args.adopt === true ? unregistered.length : 0,
+  }
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    return
+  }
+  process.stdout.write(`扫描 ${roots.length} 个根目录，找到 ${found.length} 份交接文档。\n`)
+  if (unregistered.length === 0) {
+    process.stdout.write('都已在索引里，没有漏登记的。\n')
+    return
+  }
+  process.stdout.write(`未登记 ${unregistered.length} 份：\n`)
+  for (const doc of unregistered) {
+    const name = doc.name === '' ? '' : `#${doc.name} — `
+    process.stdout.write(`  ${doc.path} — ${name}${doc.title}\n`)
+  }
+  process.stdout.write(args.adopt === true ? '已全部登记。\n' : '确认后加 --adopt 登记，或用 baton adopt <文件> 逐个登记。\n')
 }
 
 async function cmdVerify(args) {
@@ -225,12 +401,13 @@ async function cmdUpdate(args) {
   if (!file) fail('update 需提供文件路径')
   const target = resolve(file)
   if (!existsSync(target)) fail(`找不到文件：${target}`, 1)
+  const info = catalog(args)
   const payload = readPayload(args)
   const text = readFileSync(target, 'utf8').replace(/^\uFEFF/u, '')
   const header = parseHeader(text) ?? {}
   const title = typeof payload.title === 'string' && payload.title.trim() !== ''
     ? payload.title
-    : (text.match(/^# 交接棒 · (.+)$/mu) ?? [])[1] ?? basename(target)
+    : docTitle(text, basename(target))
   const next = renderDocument({
     ...payload,
     title,
@@ -245,24 +422,27 @@ async function cmdUpdate(args) {
   const check = verifyDocument(next)
   if (!check.ok) fail(`更新后未通过校验：${check.problems.join('; ')}`, 1)
   await writeFile(target, next, 'utf8')
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
-  const touched = await touchIndexEntry(dir, basename(target), { title }).catch(() => ({ updated: false }))
-  const out = { file: target, title, indexPath: touched.updated ? join(dir, 'INDEX.md') : undefined, warnings: check.warnings }
+  const touched = await touchIndexEntry(info.root, target, { title }).catch(() => ({ updated: false }))
+  const out = {
+    file: target,
+    title,
+    indexPath: touched.updated ? info.indexPath : undefined,
+    registered: touched.updated === true,
+    warnings: check.warnings,
+  }
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
 }
 
 async function cmdSync(args) {
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
-  if (!existsSync(dir)) fail(`交接目录不存在：${dir}`, 1)
-  const files = readdirSync(dir).filter((name) => /\.md$/iu.test(name) && name !== 'INDEX.md')
-  const docs = files.map((name) => {
-    const text = readFileSync(join(dir, name), 'utf8').replace(/^\uFEFF/u, '')
-    const title = ((text.match(/^# 交接棒 · (.+)$/mu) ?? [])[1] ?? basename(name, '.md')).trim()
-    return { path: name, title }
+  const info = catalog(args)
+  const names = readdirSync(info.root).filter((name) => /\.md$/iu.test(name) && name !== 'INDEX.md')
+  const docs = names.map((name) => {
+    const text = readFileSync(join(info.root, name), 'utf8').replace(/^\uFEFF/u, '')
+    return { path: name, title: docTitle(text, basename(name, '.md')) }
   })
-  const report = await syncIndex(dir, docs, { apply: args.fix === true })
+  const report = await syncIndex(info.root, docs, { apply: args.fix === true })
   if (args.json) {
-    process.stdout.write(`${JSON.stringify({ dir, ...report }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({ root: info.root, ...report }, null, 2)}\n`)
     process.exitCode = report.changed === 0 ? 0 : report.applied ? 0 : 2
     return
   }
@@ -284,7 +464,7 @@ async function cmdSync(args) {
 
 async function cmdCode(args) {
   const file = args._[0]
-  if (!file) fail('code 需提供文件路径')
+  if (!file) fail('code 需要文件路径')
   const target = resolve(file)
   if (!existsSync(target)) fail(`找不到文件：${target}`, 1)
   const workspace = typeof args.workspace === 'string' ? resolve(args.workspace) : process.cwd()
@@ -294,7 +474,7 @@ async function cmdCode(args) {
   else if (args.long) process.stdout.write(`长码（跨模型，粘贴至新对话首条消息）：\n${codes.long}\n`)
   else {
     process.stdout.write(`短码（同一模型，粘贴至新会话首条消息）：\n${codes.short}\n`)
-    process.stdout.write(`\n仅发送标记 ${codes.bare} 亦可：表示接手 handoff/INDEX.md 中处于进行中的那一份（多份时将列出候选）。\n`)
+    process.stdout.write(`\n仅发送标记 ${codes.bare} 亦可：表示接手全局索引中处于进行中的那一份（多份时将列出候选）。\n`)
     process.stdout.write('跨模型，或对方未安装本技能时，添加 --long 输出长码。\n')
   }
 }
@@ -317,13 +497,17 @@ async function cmdArchive(args) {
   if (!file) fail('archive 需提供文件路径')
   const target = resolve(file)
   if (!existsSync(target)) fail(`找不到文件：${target}`, 1)
+  const info = catalog(args)
   const text = readFileSync(target, 'utf8').replace(/^\uFEFF/u, '')
   const result = verifyDocument(text)
   if (!result.ok) fail(`文档未通过校验，已拒绝归档：${result.problems.join('; ')}`, 1)
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
   const header = parseHeader(text) ?? {}
-  const title = (text.match(/^# 交接棒 · (.+)$/mu) ?? [])[1] ?? basename(target)
-  const indexPath = await appendIndex(dir, basename(target), { title, status: '进行中', date: header.created?.slice(0, 10) })
+  const status = typeof args.status === 'string' ? args.status : STATUS_OPEN
+  const indexPath = await appendIndex(info.root, target, {
+    title: docTitle(text, basename(target, '.md')),
+    status,
+    workspace: header.workspace,
+  })
   process.stdout.write(`已写入索引：${indexPath}\n`)
 }
 
@@ -334,12 +518,20 @@ async function cmdDrift(args) {
   if (!existsSync(target)) fail(`未找到文件：${target}`, 1)
   const text = readFileSync(target, 'utf8').replace(/^\uFEFF/u, '')
   const header = parseHeader(text) ?? {}
-  const workspace = resolve(dirname(target), '..')
+  const keyFiles = parseKeyFiles(text)
+  const candidates = []
+  if (typeof args.workspace === 'string') candidates.push({ dir: resolve(args.workspace), source: '--workspace' })
+  if (typeof header.workspace_root === 'string') candidates.push({ dir: resolve(header.workspace_root), source: 'header' })
+  candidates.push({ dir: resolve(dirname(target), '..'), source: '文档上级目录' })
+  candidates.push({ dir: resolve(process.cwd()), source: '当前目录' })
+  candidates.push({ dir: dirname(target), source: '文档所在目录' })
+  const picked = candidates.find((cand) => keyFiles.some((rel) => existsSync(resolve(cand.dir, rel)))) ?? candidates[candidates.length - 1]
+  const workspace = picked.dir
   const staleHours = Number(args['stale-hours']) > 0 ? Number(args['stale-hours']) : DEFAULT_STALE_HOURS
   const age = ageHours(header.created)
   const created = Date.parse(String(header.created ?? ''))
 
-  const files = parseKeyFiles(text).map((relPath) => {
+  const files = keyFiles.map((relPath) => {
     const abs = resolve(workspace, relPath)
     if (!existsSync(abs)) return { path: relPath, exists: false, changed: false }
     const mtime = statSync(abs).mtimeMs
@@ -363,19 +555,13 @@ async function cmdDrift(args) {
     }
   }
 
-  const report = summarizeDrift({
-    doc: basename(target),
-    ageHours: age,
-    files,
-    git,
-    staleHours,
-    force: args.force === true,
-  })
+  const report = summarizeDrift({ doc: basename(target), ageHours: age, files, git, staleHours, force: args.force === true })
 
   if (args.json) {
-    process.stdout.write(`${JSON.stringify({ file: target, ...report }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({ file: target, workspace, workspaceSource: picked.source, ...report }, null, 2)}\n`)
   } else {
     process.stdout.write(`检查：${basename(target)}\n`)
+    process.stdout.write(`工作区：${workspace}（来自${picked.source}）\n`)
     process.stdout.write(`${report.summary}\n`)
     for (const detail of report.details) process.stdout.write(`· ${detail}\n`)
     if (report.advice !== '') process.stdout.write(`建议：${report.advice}\n`)
@@ -384,23 +570,28 @@ async function cmdDrift(args) {
 }
 
 async function cmdStatus(args) {
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
-  const indexPath = join(dir, 'INDEX.md')
-  if (!existsSync(indexPath)) {
-    process.stdout.write('暂无索引。可执行 baton init 创建，或直接使用 baton write 编写第一份。\n')
+  const info = resolveCatalog({ catalog: typeof args.catalog === 'string' ? args.catalog : undefined })
+  if (!info.initialized) {
+    process.stdout.write('还没有交接目录。运行 baton init 选择位置（默认 $DSH_HOME/baton）。\n')
     return
   }
-  const entries = parseIndex(readFileSync(indexPath, 'utf8'))
+  const entries = readEntries(info)
   const report = inspectIndex(entries, {
     staleDays: args['stale-days'],
     closedDays: args['closed-days'],
     maxClosed: args['max-closed'],
   })
+  const missing = entries.filter((entry) => {
+    const abs = resolveRowPath(info.root, entry.path)
+    return abs === null || !existsSync(abs)
+  })
   if (args.json) {
-    process.stdout.write(`${JSON.stringify({ dir, ...report }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({ root: info.root, ...report, missing: missing.map((e) => e.path) }, null, 2)}\n`)
     return
   }
+  process.stdout.write(`交接目录：${info.root}\n`)
   process.stdout.write(`交接索引：${report.summary}\n`)
+  if (missing.length > 0) process.stdout.write(`· ${missing.length} 条索引指向的文件不存在：${missing.slice(0, 5).map((e) => e.path).join('、')}（报告给用户，不要自己找替代）\n`)
   if (report.hints.length === 0) {
     process.stdout.write('没有滞留项，也没有需要清理的条目。\n')
     return
@@ -409,60 +600,68 @@ async function cmdStatus(args) {
 }
 
 async function cmdList(args) {
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
-  if (!existsSync(dir)) fail(`交接目录不存在：${dir}`, 1)
-  const files = readdirSync(dir).filter((name) => /\.md$/iu.test(name) && name !== 'INDEX.md').sort().reverse()
-  if (files.length === 0) {
-    process.stdout.write('暂无交接文档\n')
+  const info = catalog(args)
+  const entries = readEntries(info)
+  const openOnly = args.open === true
+  const rows = entries
+    .filter((entry) => !openOnly || entry.status !== STATUS_CLOSED)
+    .map((entry) => {
+      const abs = resolveRowPath(info.root, entry.path)
+      const mark = abs !== null && existsSync(abs) ? '' : ' — 文件缺失'
+      const workspace = entry.workspace === '' ? '' : ` · ${entry.workspace}`
+      return `${entryLabel(entry)} — ${entry.status} · ${entry.updated}${workspace} — ${entry.path}${mark}`
+    })
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({ root: info.root, entries }, null, 2)}\n`)
     return
   }
-  const indexPath = join(dir, 'INDEX.md')
-  const entries = existsSync(indexPath) ? parseIndex(readFileSync(indexPath, 'utf8')) : []
-  const byPath = new Map(entries.map((entry) => [entry.path, entry]))
-  const openOnly = args.open === true
-  const rows = files
-    .filter((name) => !openOnly || (byPath.get(name)?.status ?? STATUS_OPEN) !== STATUS_CLOSED)
-    .map((name) => {
-      const entry = byPath.get(name)
-      return entry ? `${name} — ${entry.status} · ${entry.updated}` : `${name} — 未登记`
-    })
   if (rows.length === 0) {
-    process.stdout.write('当前没有进行中的交接\n')
+    process.stdout.write(openOnly ? '当前没有进行中的交接\n' : '索引还是空的\n')
     return
   }
   for (const row of rows) process.stdout.write(`${row}\n`)
 }
 
 async function cmdResolve(args) {
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
-  const indexPath = join(dir, 'INDEX.md')
-  if (!existsSync(indexPath)) fail(`还没有索引：${indexPath}`, 1)
-  const entries = parseIndex(readFileSync(indexPath, 'utf8'))
+  const info = catalog(args)
+  const entries = readEntries(info)
   const result = resolveIndex(entries)
+  const decorate = (entry) => {
+    const abs = resolveRowPath(info.root, entry.path)
+    return { ...entry, resolvedPath: abs, exists: abs !== null && existsSync(abs) }
+  }
+  const payload = { root: info.root, ...result, candidates: (result.candidates ?? []).map(decorate) }
+  if (result.kind === 'unique') payload.target = decorate(result.target)
   if (args.json) {
-    process.stdout.write(`${JSON.stringify({ dir, ...result }, null, 2)}\n`)
-    process.exitCode = result.kind === 'unique' ? 0 : result.kind === 'ambiguous' ? 2 : 1
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    process.exitCode = result.kind === 'unique' && payload.target.exists ? 0 : result.kind === 'ambiguous' ? 2 : 1
     return
   }
   if (result.kind === 'unique') {
-    const { target } = result
+    const target = payload.target
     const staleDays = Number(args['stale-days']) > 0 ? Number(args['stale-days']) : undefined
     const stale = inspectIndex(entries, { staleDays }).stale.find((item) => item.entry.path === target.path)
+    if (!target.exists) {
+      process.stdout.write(`唯一在用的交接指向的文件不存在：${target.path}\n`)
+      process.stdout.write('按规矩这要报告用户，不要自己找替代文件；可用 baton doctor 看全貌。\n')
+      process.exitCode = 1
+      return
+    }
     const note = stale === undefined ? '' : `（${stale.days} 天没更新，可能已经过时）`
-    process.stdout.write(`唯一目标：${target.path}（${target.title} · ${target.status} · ${target.updated}）${note}\n`)
+    process.stdout.write(`唯一目标：${target.resolvedPath}（${entryLabel(target)} · ${target.status} · ${target.updated}）${note}\n`)
     return
   }
   if (result.kind === 'ambiguous') {
     process.stdout.write(`存在 ${result.candidates.length} 份在用，无法代为选择：\n`)
-    result.candidates.forEach((entry, index) => {
-      process.stdout.write(`  ${index + 1}. ${entry.path} — ${entry.title} · ${entry.status} · ${entry.updated}\n`)
+    payload.candidates.forEach((entry, index) => {
+      process.stdout.write(`  ${index + 1}. ${entryLabel(entry)} — ${entry.status} · ${entry.updated} — ${entry.resolvedPath}${entry.exists ? '' : '（文件缺失）'}\n`)
     })
     process.stdout.write('请向用户确认目标，或使用短码直接指定路径。\n')
     process.exitCode = 2
     return
   }
   process.stdout.write('当前没有在用（未关闭）的交接。\n')
-  for (const entry of result.candidates) process.stdout.write(`  参考：${entry.path} — ${entry.title} · ${entry.status} · ${entry.updated}\n`)
+  for (const entry of payload.candidates) process.stdout.write(`  参考：${entryLabel(entry)} · ${entry.status} · ${entry.updated} — ${entry.resolvedPath}\n`)
   process.exitCode = 1
 }
 
@@ -471,18 +670,17 @@ async function cmdTouch(args) {
   if (!file) fail('touch 需要文件路径')
   const status = typeof args.status === 'string' ? args.status : undefined
   if (status !== undefined && !STATUSES.includes(status)) fail(`--status 只能是 ${STATUSES.join(' / ')}`)
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
-  const relative = basename(resolve(file))
-  const result = await touchIndexEntry(dir, relative, status === undefined ? {} : { status })
+  const info = catalog(args)
+  const result = await touchIndexEntry(info.root, file, status === undefined ? {} : { status })
   if (!result.updated) fail(`没改成：${result.reason}`, 1)
-  process.stdout.write(`已更新索引：${relative} → ${status ?? '仅刷新时间'}\n`)
+  process.stdout.write(`已更新索引：${file} → ${status ?? '仅刷新时间'}\n`)
 }
 
 async function cmdPrune(args) {
-  const dir = resolve(typeof args.dir === 'string' ? args.dir : DEFAULT_DIR)
+  const info = catalog(args)
   const olderThanDays = Number(args['older-than']) > 0 ? Number(args['older-than']) : 30
   const apply = args.apply === true
-  const result = await pruneIndex(dir, { olderThanDays, apply })
+  const result = await pruneIndex(info.root, { olderThanDays, apply })
   if (result.candidates.length === 0) {
     process.stdout.write(`没有超过 ${olderThanDays} 天的已关闭条目\n`)
     return
@@ -490,30 +688,38 @@ async function cmdPrune(args) {
   if (!apply) {
     process.stdout.write(`可清理 ${result.candidates.length} 条（已关闭且超过 ${olderThanDays} 天）：\n`)
     for (const entry of result.candidates) process.stdout.write(`  ${entry.path} — ${entry.title} · ${entry.updated}\n`)
-    process.stdout.write('确认无误后添加 --apply：移入 handoff/archive/，不删除。\n')
+    process.stdout.write('确认无误后添加 --apply：目录树内的文档移入 archive/，别处的只摘索引行、不动文件。\n')
     return
   }
   process.stdout.write(`已移入 archive/ 共 ${result.moved.length} 份：\n`)
   for (const moved of result.moved) process.stdout.write(`  ${moved.from} → ${moved.to}\n`)
+  if (result.keptInPlace.length > 0) {
+    process.stdout.write(`另有 ${result.keptInPlace.length} 份文档不在交接目录内，只摘了索引行、文件保留在原处：\n`)
+    for (const path of result.keptInPlace) process.stdout.write(`  ${path}\n`)
+  }
 }
 
 const commands = {
+  adopt: cmdAdopt,
+  archive: cmdArchive,
   check: cmdCheck,
+  code: cmdCode,
+  doctor: cmdDoctor,
+  drift: cmdDrift,
   entry: cmdEntry,
   init: cmdInit,
-  write: cmdWrite,
+  list: cmdList,
   new: cmdNew,
+  prune: cmdPrune,
+  resolve: cmdResolve,
+  scan: cmdScan,
+  snippet: cmdSnippet,
+  status: cmdStatus,
+  sync: cmdSync,
+  touch: cmdTouch,
   update: cmdUpdate,
   verify: cmdVerify,
-  code: cmdCode,
-  archive: cmdArchive,
-  list: cmdList,
-  status: cmdStatus,
-  drift: cmdDrift,
-  resolve: cmdResolve,
-  touch: cmdTouch,
-  sync: cmdSync,
-  prune: cmdPrune,
+  write: cmdWrite,
 }
 
 function main() {
@@ -522,22 +728,26 @@ function main() {
   if (!command || command === '--help' || command === '-h') {
     process.stdout.write(
       '交接棒 baton CLI\n' +
-        '  baton entry "<消息>" [--json]            识别接棒口令（⟦baton⟧ / <<baton>>）\n' +
+        '  baton init [--dir <位置>] [--force]          首次使用：选定交接目录并写 location.json\n' +
+        '  baton doctor [--json]                        体检：目录 / 索引 / 路由 / AGENTS.md 规则块\n' +
+        '  baton snippet                                打印要贴进 AGENTS.md 的规则片段\n' +
+        '  baton entry "<消息>" [--json]                识别接棒口令（⟦baton⟧ / <<baton>>）\n' +
         '  baton check --tokens N [--window M] [--json]\n' +
-        '  baton init [--dir handoff]\n' +
-        '  baton write --json payload.json [--dir handoff] [--no-archive] [--dry-run] [--quiet]\n' +
-        '  baton new --title "标题" [--dir handoff]\n' +
-        '  baton update <file> --json payload.json [--dir handoff]    就地改写七节，保留 id/created\n' +
+        '  baton write --json payload.json [--dir <文档目录>] [--catalog <索引目录>] [--dry-run] [--quiet]\n' +
+        '  baton new --title "标题"                    写一份待填的骨架（不登记索引）\n' +
+        '  baton adopt <文件...> [--status 进行中]      把已有的交接文档登记进索引\n' +
+        '  baton scan [--roots a;b] [--adopt] [--depth 4]  扫出没登记的交接文档\n' +
+        '  baton update <file> --json payload.json      就地改写七节，保留 id/created\n' +
         '  baton verify <file> [--strict] [--json]\n' +
         '  baton code <file> [--workspace .] [--long] [--json]\n' +
-        '  baton archive <file> [--dir handoff]\n' +
-        '  baton list [--open] [--dir handoff]\n' +
+        '  baton archive <file> [--status 进行中]       校验后登记进索引\n' +
+        '  baton list [--open] [--json]                 列出索引条目与文件是否存在\n' +
         '  baton status [--stale-days 7] [--closed-days 30] [--max-closed 20] [--json]\n' +
-        '  baton drift <file> [--stale-hours 12] [--force] [--json]   接手前核对地面有没有动过\n' +
-        '  baton resolve [--dir handoff] [--json]    裸标记该接哪份（唯一 / 有歧义 / 没有）\n' +
-        '  baton touch <file> [--status 进行中|已接手|已关闭] [--dir handoff]\n' +
-        '  baton sync [--fix] [--dir handoff]             目录与索引对账\n' +
-        '  baton prune [--older-than 30] [--apply] [--dir handoff]\n',
+        '  baton drift <file> [--workspace <目录>] [--stale-hours 12] [--force]\n' +
+        '  baton resolve [--json]                       裸标记该接哪份（唯一 / 有歧义 / 没有）\n' +
+        '  baton touch <file|路径> [--status 进行中|已接手|已关闭]\n' +
+        '  baton sync [--fix]                           目录与索引对账\n' +
+        '  baton prune [--older-than 30] [--apply]      已关闭且过期的条目归档\n',
     )
     return
   }

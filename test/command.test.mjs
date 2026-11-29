@@ -1,4 +1,4 @@
-/**
+﻿/**
  * `/baton` 指令的语法与话术：纯函数，不依赖宿主。
  */
 import test from 'node:test'
@@ -20,8 +20,8 @@ test('空输入就是写交接', () => {
 
 test('now / 交接 都是写，带尾巴就当标题', () => {
   assert.deepEqual(parseBatonCommand('now'), { action: 'write' })
-  assert.deepEqual(parseBatonCommand('交接 音频管线'), { action: 'write', title: '音频管线' })
-  assert.deepEqual(parseBatonCommand('音频 管线'), { action: 'write', title: '音频 管线' })
+  assert.deepEqual(parseBatonCommand('交接 音频管线'), { action: 'write', name: '音频管线' })
+  assert.deepEqual(parseBatonCommand('音频 管线'), { action: 'write', name: '音频 管线' })
 })
 
 test('pick 可带路径', () => {
@@ -37,17 +37,27 @@ test('status / list / help 各自独立', () => {
   assert.equal(COMMAND_USAGE.startsWith('/baton '), true)
 })
 
+test('/baton 维护类动词走命令，不当作名称', () => {
+  assert.equal(parseBatonCommand('scan').action, 'scan')
+  assert.equal(parseBatonCommand('扫描 E:/x').roots, 'E:/x')
+  assert.equal(parseBatonCommand('doctor').action, 'doctor')
+  assert.equal(parseBatonCommand('体检').action, 'doctor')
+  assert.equal(parseBatonCommand('snippet').action, 'snippet')
+  assert.deepEqual(parseBatonCommand('钩锁'), { action: 'write', name: '钩锁' })
+})
+
 test('写交接的提示词不带标记，接手带标记', () => {
   const write = writePrompt()
   assert.ok(!write.startsWith('⟦baton⟧'))
   assert.match(write, /baton-handoff/)
-  assert.match(writePrompt('标题'), /标题为「标题」/)
+  assert.match(writePrompt('标题'), /名称「标题」/)
 
   const pick = pickPrompt()
   assert.ok(pick.startsWith('⟦baton⟧'))
-  assert.match(pick, /进行中的那一份/)
+  assert.match(pick, /唯一在用的那一份/)
+  assert.match(pick, /全局索引/)
   assert.match(pick, /列出候选/)
-  assert.match(pickPrompt('handoff/x.md'), /handoff\/x\.md/)
+  assert.match(pickPrompt('E:/baton/handoff/x.md'), /E:\/baton\/handoff\/x\.md/)
 })
 
 test('status 有读数与没读数两种回话', () => {
@@ -63,3 +73,4 @@ test('list 空目录与多份都给话说', () => {
   assert.match(text, /共 2 份/)
   assert.match(text, /- b\.md/)
 })
+

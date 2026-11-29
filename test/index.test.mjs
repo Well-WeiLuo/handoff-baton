@@ -37,6 +37,35 @@ test('索引行可格式化也可解析', () => {
   assert.equal(parseIndexLine('不是索引行'), null)
 })
 
+test('索引行：名称用 # 前缀，工作区为空也不会被误读', () => {
+  const withNameOnly = formatIndexLine({
+    title: '时之跃钩锁',
+    path: 'a.md',
+    status: STATUS_OPEN,
+    updated: '2026-11-29T09:40',
+    name: '钩锁',
+  })
+  assert.equal(withNameOnly, '- [时之跃钩锁](a.md) — 进行中 · 2026-11-29T09:40 · #钩锁')
+  const parsed = parseIndexLine(withNameOnly)
+  assert.equal(parsed.name, '钩锁')
+  assert.equal(parsed.workspace, '')
+  assert.equal(parsed.updated, '2026-11-29T09:40')
+
+  const both = parseIndexLine(formatIndexLine({
+    title: 't',
+    path: 'a.md',
+    updated: '2026-11-29T09:40',
+    workspace: '时之跃',
+    name: '钩锁',
+  }))
+  assert.equal(both.workspace, '时之跃')
+  assert.equal(both.name, '钩锁')
+
+  const workspaceOnly = parseIndexLine('- [t](a.md) — 进行中 · 2026-11-29T09:40 · 时之跃')
+  assert.equal(workspaceOnly.workspace, '时之跃')
+  assert.equal(workspaceOnly.name, '')
+})
+
 test('v1 旧行只有日期也能读，时间按当天零点', () => {
   const entry = parseIndexLine('- [旧](2025-01-01-x.md) — 进行中 · 2025-01-01')
   assert.equal(entry.path, '2025-01-01-x.md')

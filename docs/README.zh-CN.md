@@ -43,7 +43,7 @@ dsh plugin --profile desktop add "file:/绝对路径/dsh-handoff-baton"
 ⟦baton⟧ handoff/2026-11-29-0045-x.md
 ```
 
-仅发送裸标记 `⟦baton⟧` 时，将接手 `handoff/INDEX.md` 中处于进行中的那一份；但仅当恰好一条时才直接使用。多于一条时会列出候选并询问，不自行选择——在零上下文的新会话里接错任务是静默且代价高昂的。
+仅发送裸标记 `⟦baton⟧` 时，将接手全局索引中唯一在用的那一份；仅当恰好一条时才直接使用。多于一条时列出候选并询问，不自行选择——在零上下文的新会话里接错任务是静默且代价高昂的。唯一那条指向的文件不存在时，报告用户，不自己找替代。
 
 只检查第一个非空行：没有标记即视为普通对话，技能不会误触。ASCII 备写形式为 `<<baton>>`、`[[baton]]`。
 
@@ -60,27 +60,35 @@ dsh plugin --profile desktop add "file:/绝对路径/dsh-handoff-baton"
 | 指令 | 作用 |
 | --- | --- |
 | `/baton` | 编写交接。落盘前会先确认。 |
-| `/baton <标题>` | 同上，并指定标题。 |
-| `/baton pick [路径]` | 接手。未给路径时先查询索引。 |
+| `/baton <名称>` | 同上，并给一个名称：可选短标签（≤ 24 字），在列表里排第一显示。 |
+| `/baton pick [路径或名称]` | 接手。未给参数时先查询索引；名称命中多份时列出候选并询问。 |
+| `/baton scan [目录]` | 扫描没登记的交接文档（只报告，不写盘）。 |
+| `/baton doctor` | 体检目录、索引、路由与 AGENTS.md 规则块。 |
+| `/baton snippet` | 打印要贴进 AGENTS.md 的规则块。 |
 | `/baton status` | 查看上下文用量与索引概况。 |
 | `/baton list` | 列出已有交接。 |
 | `/baton help` | 用法。 |
 
 `/baton` 与 `/baton pick` 只将一条指令排入对话，文档仍由模型撰写；`status` 与 `list` 直接回答，不产生模型调用。
 
-## 索引生命周期
+## 全机一份索引
 
-`handoff/INDEX.md` 每行记录一次交接：
+索引只有一份，默认 `$DSH_HOME/baton/INDEX.md`。位置记在 `$DSH_HOME/baton/location.json`，并镜像到 `AGENTS.md` 的 `baton:catalog` 规则块里（`baton snippet` 会打印）。查找顺序：`--catalog` → `BATON_ROOT` → `location.json` → 默认位置。都没有时命令会直说「先 init」，不会在你代码旁边另建一份——之前的坑正是「一份工作目录一份索引，下个会话根本看不见」。
+
+文档可以放在任何地方，索引行负责记住它在哪：
 
 ```
-- [音频管线](20261129-0939-audio.md) — 进行中 · 2026-11-29T09:39
+- [音频管线](projects/audio/20261129-0939-audio.md) — 进行中 · 2026-11-29T09:39 · audio · #转录
 ```
 
+- 末尾的 `· #名称` 是可选名称：用户自定义副标题（≤ 24 字，不能有 `·`、`[`、`]`、`#`、竖线和换行），`baton list` 会把它排在标题前面，方便一眼认出这份交接。没起名时列表退回显示标题；名称允许重复，`pick` 遇到重名会列候选而不是替你选。
+- 裸文件名 = 与索引同目录；相对路径 = 相对索引目录；绝对路径 = 指向项目里。项目搬家后文档还在，只需修索引行；行指向的文件没了就报告，不猜。
 - 状态：进行中 → 已接手 → 已关闭。「在用」包含前两者，排序使用更新时间而非创建时间。
 - 接手方读取后将对应行改为「已接手」；发出方在任务结束时改为「已关闭」。`baton touch <文件> --status ...` 可一步完成。
-- `baton resolve` 判断裸标记应接手哪一份：唯一目标（退出码 0）、多份候选（退出码 2）、无可用条目（退出码 1）。
-- `baton sync [--fix]` 对账目录与索引：未登记文件、指向已删除文件的条目、标题不一致。
-- `baton status` 报告滞留条目（超过 7 天未更新）与值得归档的已关闭条目。`baton prune` 将其移入 `handoff/archive/`，默认只报告，不删除。
+- `baton resolve` 判断裸标记应接手哪一份：唯一目标（退出码 0）、多份候选（退出码 2）、没有或路由失效（退出码 1）。
+- `baton doctor` 体检目录、索引、每条路由是否可达、`AGENTS.md` 规则块在不在；全本地文件操作，不花 token。
+- `baton scan` 找出没登记过的 `baton:v1` 文档（例如项目被拷到新机器），`baton adopt` 把它们登记进索引；`baton sync [--fix]` 只对账索引旁边的那一份目录。
+- `baton prune` 只把索引目录内的文档移入 `archive/`，项目里的文档只摘索引行；默认只报告，从不删除。
 
 ## 漂移检查
 
@@ -91,22 +99,26 @@ dsh plugin --profile desktop add "file:/绝对路径/dsh-handoff-baton"
 ## CLI
 
 ```sh
+node bin/baton.mjs init [--dir <位置>] [--force]            # 首次：选定索引位置
+node bin/baton.mjs doctor [--json]                # 目录 / 索引 / 路由 / AGENTS.md 规则块
+node bin/baton.mjs snippet                        # 打印要贴进 AGENTS.md 的规则块
 node bin/baton.mjs check --tokens 300000 --window 800000
-node bin/baton.mjs write --json payload.json [--dry-run] [--quiet]
-node bin/baton.mjs update handoff/2026-11-29-0045-x.md --json payload.json
-node bin/baton.mjs verify handoff/2026-11-29-0045-x.md [--strict]
-node bin/baton.mjs code handoff/2026-11-29-0045-x.md [--long]
-node bin/baton.mjs entry "⟦baton⟧ handoff/x.md"
-node bin/baton.mjs archive handoff/x.md
+node bin/baton.mjs write --json payload.json [--dir <文档目录>] [--catalog <索引目录>] [--dry-run] [--quiet]
+node bin/baton.mjs new --title "标题"
+node bin/baton.mjs adopt <文件...>                # 把已有 baton:v1 文档登记进索引
+node bin/baton.mjs scan [--roots a;b] [--adopt]   # 找出没登记的文档
+node bin/baton.mjs update 2026-11-29-0045-x.md --json payload.json
+node bin/baton.mjs verify 2026-11-29-0045-x.md [--strict]
+node bin/baton.mjs code 2026-11-29-0045-x.md [--long]
+node bin/baton.mjs entry "⟦baton⟧ x.md"
+node bin/baton.mjs archive x.md [--status 进行中]
 node bin/baton.mjs list [--open]
 node bin/baton.mjs status [--stale-days 7] [--closed-days 30] [--max-closed 20]
-node bin/baton.mjs drift handoff/2026-11-29-0045-x.md [--force]
+node bin/baton.mjs drift 2026-11-29-0045-x.md [--workspace <目录>] [--force]
 node bin/baton.mjs resolve [--json]
-node bin/baton.mjs touch handoff/x.md [--status 进行中|已接手|已关闭]
+node bin/baton.mjs touch <文件|路径> [--status 进行中|已接手|已关闭]
 node bin/baton.mjs sync [--fix]
 node bin/baton.mjs prune [--older-than 30] [--apply]
-node bin/baton.mjs new --title "标题"
-node bin/baton.mjs init [--dir handoff]
 ```
 
 ## 配置
@@ -116,7 +128,9 @@ node bin/baton.mjs init [--dir handoff]
 | `registerSkill` | `true` | 是否注册 `baton-handoff` 技能 |
 | `registerTools` | `true` | 是否注册 `baton_check` / `baton_handoff` |
 | `registerCommand` | `true` | 是否注册 `/baton` 指令 |
-| `defaultDir` | `handoff` | 交接目录，相对当前工作区 |
+| `catalogDir` | `''` | 索引位置；空表示自动查找（`BATON_ROOT`，其次 `$DSH_HOME/baton`） |
+| `docsDir` | `''` | 文档写在哪；空表示与索引同目录 |
+| `defaultDir` | — | 旧配置名，等同 `docsDir`，已不推荐 |
 | `nudge` | `true` | 是否启用压力提醒 |
 | `minTokens` | `0` | 已用量低于此值时不再提醒；仅减少提醒，不改变阈值 |
 | `warnRatio` | `0.6` | 过半提醒阈值 |
