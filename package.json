@@ -1,6 +1,6 @@
 {
   "name": "dsh-handoff-baton",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "交接棒：上下文快满时自动判断、归档并生成跨模型接棒码的 DeepSeek Harness 插件与通用技能",
   "type": "module",
   "main": "index.js",

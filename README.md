@@ -1,4 +1,4 @@
-# Task Handoff Baton · dsh-handoff-baton
+﻿# Task Handoff Baton · dsh-handoff-baton
 
 English | [简体中文](https://github.com/Well-WeiLuo/handoff-baton/blob/main/docs/README.zh-CN.md)
 
@@ -88,7 +88,7 @@ Documents may live anywhere. The row records where:
 - `baton resolve` decides what a bare marker means: one live target (exit 0), several candidates (exit 2), none or a dead route (exit 1).
 - `baton doctor` checks the catalog, the index, whether every row still resolves, and whether the `AGENTS.md` rule block is present — filesystem only, no model tokens.
 - `baton scan` finds `baton:v1` documents that were never registered (e.g. a project copied to a new machine); `baton adopt` registers them. `baton sync [--fix]` reconciles documents that sit next to the index.
-- `baton prune` only moves documents that live inside the catalog into `archive/`; documents in projects just lose their row. It reports by default and never deletes.
+- `baton prune` only moves documents that really live inside the catalog (checked via realpath, so symlinks and junctions pointing outside are never followed) into `archive/`; documents in projects just lose their row. It reports by default and never deletes.
 
 ## Drift check
 
@@ -163,3 +163,4 @@ Detection runs in the plugin process and costs no tokens. Only when a threshold 
 ## License
 
 MIT
+

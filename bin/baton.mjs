@@ -21,7 +21,7 @@
  *   baton verify <文件> / update <文件> / code <文件> / archive <文件> / sync / prune
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
@@ -284,10 +284,25 @@ async function cmdNew(args) {
     evidence: '（无）',
   }
   const stamp = new Date()
-  const file = join(dir, `${makeId(stamp, payload.title)}.md`)
-  const text = renderDocument({ ...payload, workspace: process.cwd(), git: gitHead(process.cwd()) })
-  await writeFile(file, text, 'utf8')
-  const out = { file, indexPath: null, note: '骨架不登记索引；补齐七节后运行 baton adopt <文件> 登记' }
+  const baseId = makeId(stamp, payload.title)
+  const git = gitHead(process.cwd())
+  let file = ''
+  let id = ''
+  // 独占创建：同一分钟同名不会覆盖，自动加 -2、-3 后缀
+  for (let n = 1; n <= 50; n += 1) {
+    id = n === 1 ? baseId : `${baseId}-${n}`
+    const candidate = join(dir, `${id}.md`)
+    const text = renderDocument({ ...payload, id, workspace: process.cwd(), git })
+    try {
+      await writeFile(candidate, text, { flag: 'wx' })
+      file = candidate
+      break
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+      if (n === 50) fail(`同一分钟同名文件太多，放弃：${baseId}`, 1)
+    }
+  }
+  const out = { file, id, indexPath: null, note: '骨架不登记索引；补齐七节后运行 baton adopt <文件> 登记' }
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
 }
 
@@ -403,8 +418,25 @@ async function cmdUpdate(args) {
   if (!existsSync(target)) fail(`找不到文件：${target}`, 1)
   const info = catalog(args)
   const payload = readPayload(args)
+
+  // 先确认目标是普通文件、确实是 baton:v1 交接：update 会整份重写，误指普通文件就等于覆盖它
+  let targetStat
+  try {
+    targetStat = statSync(target)
+  } catch (error) {
+    fail(`读不到文件状态：${target}（${error instanceof Error ? error.message : String(error)}）`, 1)
+  }
+  if (!targetStat.isFile()) fail(`不是普通文件，拒绝更新：${target}`, 1)
   const text = readFileSync(target, 'utf8').replace(/^\uFEFF/u, '')
-  const header = parseHeader(text) ?? {}
+  const header = parseHeader(text)
+  if (header === null || !header.id || !header.created) {
+    fail(`目标不是有效的 baton:v1 交接文档（缺协议头 id/created），拒绝更新：${target}`, 1)
+  }
+  const current = verifyDocument(text)
+  if (!current.ok) {
+    fail(`现有交接文档校验不通过，拒绝更新：${current.problems.join('; ')}`, 1)
+  }
+
   const title = typeof payload.title === 'string' && payload.title.trim() !== ''
     ? payload.title
     : docTitle(text, basename(target))
@@ -421,7 +453,15 @@ async function cmdUpdate(args) {
   })
   const check = verifyDocument(next)
   if (!check.ok) fail(`更新后未通过校验：${check.problems.join('; ')}`, 1)
-  await writeFile(target, next, 'utf8')
+  // 临时文件 + rename：写到一半崩掉不会留下半截交接
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`
+  try {
+    await writeFile(tmp, next, 'utf8')
+    await rename(tmp, target)
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {})
+    fail(`写入失败，原文件未改动：${error instanceof Error ? error.message : String(error)}`, 1)
+  }
   const touched = await touchIndexEntry(info.root, target, { title }).catch(() => ({ updated: false }))
   const out = {
     file: target,
@@ -667,12 +707,22 @@ async function cmdResolve(args) {
 
 async function cmdTouch(args) {
   const file = args._[0]
-  if (!file) fail('touch 需要文件路径')
+  if (!file) fail('touch 需要文件路径（或名称）')
   const status = typeof args.status === 'string' ? args.status : undefined
   if (status !== undefined && !STATUSES.includes(status)) fail(`--status 只能是 ${STATUSES.join(' / ')}`)
   const info = catalog(args)
   const result = await touchIndexEntry(info.root, file, status === undefined ? {} : { status })
-  if (!result.updated) fail(`没改成：${result.reason}`, 1)
+  if (!result.updated) {
+    if (result.reason === 'ambiguous') {
+      const lines = (result.candidates ?? []).map((entry, index) => {
+        const abs = resolveRowPath(info.root, entry.path)
+        return `  ${index + 1}. ${entryLabel(entry)} — ${entry.status} · ${entry.updated} — ${abs ?? entry.path}`
+      })
+      fail(`「${file}」命中 ${result.candidates?.length ?? 0} 条，无法代为选择（用完整路径再试）：\n${lines.join('\n')}`, 2)
+      return
+    }
+    fail(`没改成：${result.reason}`, 1)
+  }
   process.stdout.write(`已更新索引：${file} → ${status ?? '仅刷新时间'}\n`)
 }
 

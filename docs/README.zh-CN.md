@@ -1,4 +1,4 @@
-# 任务交接棒 · dsh-handoff-baton
+﻿# 任务交接棒 · dsh-handoff-baton
 
 [English](https://github.com/Well-WeiLuo/handoff-baton/blob/main/README.md) | 简体中文
 
@@ -88,7 +88,7 @@ dsh plugin --profile desktop add "file:/绝对路径/dsh-handoff-baton"
 - `baton resolve` 判断裸标记应接手哪一份：唯一目标（退出码 0）、多份候选（退出码 2）、没有或路由失效（退出码 1）。
 - `baton doctor` 体检目录、索引、每条路由是否可达、`AGENTS.md` 规则块在不在；全本地文件操作，不花 token。
 - `baton scan` 找出没登记过的 `baton:v1` 文档（例如项目被拷到新机器），`baton adopt` 把它们登记进索引；`baton sync [--fix]` 只对账索引旁边的那一份目录。
-- `baton prune` 只把索引目录内的文档移入 `archive/`，项目里的文档只摘索引行；默认只报告，从不删除。
+- `baton prune` 只把确实位于索引目录内的文档移入 `archive/`（用真实路径判断，符号链接 / junction 指向外部的一律不跟），项目里的文档只摘索引行；默认只报告，从不删除。
 
 ## 漂移检查
 
@@ -163,3 +163,4 @@ node bin/baton.mjs prune [--older-than 30] [--apply]
 ## 许可
 
 MIT
+
