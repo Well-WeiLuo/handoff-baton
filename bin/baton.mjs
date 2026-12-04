@@ -44,6 +44,7 @@ import {
   makeCodes,
   makeId,
   parseEntryMarker,
+  parseEntryMarkers,
   parseHeader,
   parseIndex,
   pruneIndex,
@@ -531,13 +532,28 @@ async function cmdEntry(args) {
   const text = args._.length > 0
     ? args._.join(' ')
     : (typeof args.text === 'string' ? args.text : readFileSync(0, 'utf8'))
-  const parsed = parseEntryMarker(text)
-  if (args.json || !parsed.active) {
+  const parsed = parseEntryMarkers(text)
+  if (args.json) {
     process.stdout.write(`${JSON.stringify(parsed)}\n`)
     process.exit(parsed.active ? 0 : 1)
   }
-  process.stdout.write(`已识别接棒口令（标记 ${parsed.marker}）\n`)
-  process.stdout.write(parsed.path ? `目标：${parsed.path}\n` : '目标：未指定，使用 baton resolve 确定（多份时将列出候选）\n')
+  if (!parsed.active) {
+    process.stdout.write(`${JSON.stringify(parsed)}\n`)
+    process.exit(1)
+  }
+  if (parsed.targets.length === 1) {
+    const [only] = parsed.targets
+    process.stdout.write(`已识别接棒口令（标记 ${only.marker}）\n`)
+    process.stdout.write(only.path ? `目标：${only.path}\n` : '目标：未指定，使用 baton resolve 确定（多份时将列出候选）\n')
+    return
+  }
+  process.stdout.write(`已识别 ${parsed.targets.length} 个接棒口令：\n`)
+  parsed.targets.forEach((target, index) => {
+    process.stdout.write(`  ${index + 1}. ${target.path ?? '（未指定路径）'}\n`)
+  })
+  process.stdout.write(parsed.mergeIntent
+    ? '判定：合并请求（多份交接合并成一份新交接）\n'
+    : '判定：多目标，但没有合并意图；先问用户是接手其中一份，还是合并\n')
 }
 
 async function cmdArchive(args) {

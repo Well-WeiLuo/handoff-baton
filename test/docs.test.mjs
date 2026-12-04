@@ -95,6 +95,17 @@ test('接棒口令在每份对外文档里都写清楚了', () => {
   assert.match(read('skills/baton/SKILL.md'), /没有标记[\s\S]{0,40}当不存在|没这个标记/u)
 })
 
+test('合并多份交接有明确规矩，且协议里写了触发条件', () => {
+  const skill = read('skills/baton/SKILL.md')
+  assert.match(skill, /## 合并多份交接/u)
+  assert.match(skill, /待你确认/u)
+  assert.match(skill, /原两份/u)
+  const protocol = read('skills/baton/references/PROTOCOL.md')
+  assert.match(protocol, /### 合并请求/u)
+  assert.match(protocol, /parseEntryMarkers/u)
+  assert.match(protocol, /mergeIntent/u)
+})
+
 test('裸标记歧义有「先问不猜」的规矩', () => {
   const skill = read('skills/baton/SKILL.md')
   assert.match(skill, /候选/u)

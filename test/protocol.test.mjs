@@ -12,6 +12,7 @@ import {
   nameProblem,
   normalizeName,
   parseEntryMarker,
+  parseEntryMarkers,
   parseHeader,
   renderDocument,
   sanitize,
@@ -162,8 +163,26 @@ test('口令容错：标记后面直接贴列表行也能取到路径', () => {
   assert.equal(parseEntryMarker('⟦baton⟧').path, undefined)
 })
 
-test('口令解析只认第一个非空行', () => {
-  assert.deepEqual(parseEntryMarker('⟦baton⟧ handoff/a.md'), {
+test('多份口令 + 合并字样判定为合并请求', () => {
+  const message = '⟦baton⟧ E:/a/2026-11-29-a.md\n⟦baton⟧ [B](E:/a/2026-11-29-b.md)\n把这两份合并成一份新交接'
+  const parsed = parseEntryMarkers(message)
+  assert.equal(parsed.active, true)
+  assert.equal(parsed.targets.length, 2)
+  assert.equal(parsed.targets[0].path, 'E:/a/2026-11-29-a.md')
+  assert.equal(parsed.targets[1].path, 'E:/a/2026-11-29-b.md')
+  assert.equal(parsed.mergeIntent, true)
+
+  const twoNoMerge = parseEntryMarkers('⟦baton⟧ a.md\n⟦baton⟧ b.md')
+  assert.equal(twoNoMerge.targets.length, 2)
+  assert.equal(twoNoMerge.mergeIntent, false)
+
+  const single = parseEntryMarkers('⟦baton⟧ a.md\n合并一下')
+  assert.equal(single.mergeIntent, false, '只有一份时不算合并请求')
+
+  assert.equal(parseEntryMarkers('帮我看看这两份交接').active, false)
+})
+
+test('口令解析只认第一个非空行', () => {  assert.deepEqual(parseEntryMarker('⟦baton⟧ handoff/a.md'), {
     active: true,
     marker: '⟦baton⟧',
     path: 'handoff/a.md',

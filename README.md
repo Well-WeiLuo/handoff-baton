@@ -47,6 +47,18 @@ A bare `⟦baton⟧` continues from the single live entry in the global index, b
 
 Only the first non-empty line counts. Anything without the marker is ordinary chat, so the skill cannot misfire. ASCII fallbacks: `<<baton>>`, `[[baton]]`.
 
+## Merging handoffs
+
+When one task has been split across windows, hand the new session several codes at once and say what to do with them:
+
+```
+⟦baton⟧ E:/handoff/2026-11-29-a.md
+⟦baton⟧ E:/handoff/2026-11-29-b.md
+Merge these into one handoff.
+```
+
+Two or more marker lines plus a merge word is a merge request (`baton entry "<message>"` prints the verdict). The skill defines how the seven sections combine: union for Status / Blockers / Constraints / Evidence with A/B provenance, de-duplicated Next, newer state wins for Key files, and anything that needs a human — priority, contradictory constraints, whether the two documents are even the same task — is listed as a question rather than decided. The merged document is new, the originals stay and are closed in the index.
+
 For another model, or a host without the skill installed, use the long form:
 
 ```
